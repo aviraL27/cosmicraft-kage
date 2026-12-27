@@ -1,4 +1,4 @@
-import { sampleFor, specs, type Preset } from "./presets";
+import type { Schema } from "./schema";
 import { validate, type Payload } from "./schema";
 import { apply, checkPatch, type Op } from "./transform";
 import { synthesize } from "./synthesizer";
@@ -9,7 +9,10 @@ type Event = {
   input: Payload;
   output: Payload;
   errors: string[];
-  status: "delivered" | "quarantined" | "replayed";
+  status: "ready" | "quarantined" | "delivered";
+  repaired?: boolean;
+  lease?: { receipt: string; until: number };
+  deliveredAt?: number;
 };
 type Proof = { id: string; output: Payload; errors: string[]; ms: number };
 type Incident = {
@@ -29,7 +32,12 @@ type Report = {
   proof: Proof[];
   inputs: { id: string; input: Payload; errors: string[] }[];
 };
-function initialize(spec: (typeof specs)[number]) {
+export function initialize(spec: {
+  id: string;
+  source: string;
+  target: string;
+  schema: Schema;
+}) {
   return {
     ...spec,
     events: [] as Event[],
@@ -39,17 +47,6 @@ function initialize(spec: (typeof specs)[number]) {
   };
 }
 type Pipeline = ReturnType<typeof initialize>;
-const scope = globalThis as typeof globalThis & { driftguard?: Pipeline[] };
-export const pipelines = (scope.driftguard ??= specs.map((spec) => {
-  const pipeline = initialize(spec);
-  for (let i = 0; i < 4; i++) ingest(pipeline, sampleFor(spec));
-  return pipeline;
-}));
-export function requirePipeline(id: string) {
-  const p = pipelines.find((p) => p.id === id);
-  if (!p) throw new Error("Unknown pipeline");
-  return p;
-}
 export function queue(p: Pipeline) {
   return p.events.filter((e) => e.status === "quarantined");
 }
@@ -77,30 +74,36 @@ export function diagnose(
 ) {
   const incident = p.incident;
   if (!incident) throw new Error("No open incident");
+  const pending = queue(p);
+  const diagnosed = Date.now();
+  const issues = [...new Set(pending.flatMap((event) => event.errors))];
   const patch =
     candidate === undefined
       ? synthesize(
-          queue(p).map((e) => apply(e.input, p.patches, p.schema)),
+          pending.map((e) => apply(e.input, p.patches, p.schema)),
           p.schema,
         )
       : candidate;
   if (!checkPatch(patch, p.schema))
     throw new Error("Invalid transform operations");
   incident.patch = patch;
+  const proposed = Date.now();
   incident.proof = verify(p, patch);
   incident.revision++;
+  const passed = incident.proof.filter((row) => !row.errors.length).length;
   incident.trace = [
-    "Detected contract drift",
-    "Quarantined input",
-    "Diagnosed invalid fields",
-    "Synthesized patch · " + source,
-    incident.proof.every((r) => !r.errors.length)
-      ? "Sandbox verified"
-      : "Sandbox verification failed",
-  ].map((label, index) => ({
-    label,
-    at: index < 2 ? incident.opened : Date.now(),
-  }));
+    { at: incident.opened, label: "Opened incident on contract failure" },
+    { at: pending[0].at, label: pending.length + " event(s) quarantined" },
+    { at: diagnosed, label: issues.join(", ") },
+    {
+      at: proposed,
+      label: source + " / " + patch.length + " transform operation(s)",
+    },
+    {
+      at: Date.now(),
+      label: passed + " of " + pending.length + " replay checks passed",
+    },
+  ];
 }
 export function ingest(p: Pipeline, input: Payload) {
   const output = apply(input, p.patches, p.schema);
@@ -111,7 +114,7 @@ export function ingest(p: Pipeline, input: Payload) {
     input,
     output,
     errors,
-    status: errors.length ? "quarantined" : "delivered",
+    status: errors.length ? "quarantined" : "ready",
   };
   p.events.unshift(event);
   if (errors.length) {
@@ -127,15 +130,7 @@ export function ingest(p: Pipeline, input: Payload) {
   }
   return event;
 }
-export function inject(p: Pipeline, preset: Preset) {
-  for (let i = 0; i < 6; i++) ingest(p, sampleFor(p, preset));
-}
-export function preview() {
-  const pipeline = initialize(specs[0]);
-  inject(pipeline, "rename");
-  return pipeline;
-}
-export function approve(p: Pipeline, revision: unknown) {
+export function approve(p: Pipeline, revision: unknown, approver: string) {
   const incident = p.incident;
   if (!incident || incident.revision !== revision)
     throw new Error("Proposal changed. Inspect the latest proof.");
@@ -147,22 +142,19 @@ export function approve(p: Pipeline, revision: unknown) {
     incident: incident.id,
     opened: incident.opened,
     approved: Date.now(),
-    approver: "Sandbox operator",
+    approver,
     patch: structuredClone(incident.patch),
     proof,
     inputs: pending.map(({ id, input, errors }) => ({ id, input, errors })),
   };
   p.patches.push(...incident.patch);
   pending.forEach((e, i) => {
-    e.status = "replayed";
+    e.status = "ready";
+    e.repaired = true;
     e.output = proof[i].output;
   });
   p.audits.unshift(report);
   p.incident = null;
   return report;
-}
-export function reset(p: Pipeline) {
-  Object.assign(p, initialize(p), { audits: p.audits });
-  ingest(p, sampleFor(p));
 }
 export type PipelineSnapshot = Pipeline;

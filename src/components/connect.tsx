@@ -53,12 +53,28 @@ function CopyButton({ value, label }: { value: string; label: string }) {
 
 export function WorkspaceAccess({
   onOpen,
+  onDemo,
 }: {
   onOpen: (key?: string) => void;
+  onDemo?: () => void;
 }) {
   const [key, setKey] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+
+  async function launchDemo() {
+    setBusy(true);
+    setMessage("");
+    try {
+      await request("demo/start", {});
+      if (onDemo) onDemo();
+      else onOpen("");
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function enter(create: boolean) {
     setBusy(true);
@@ -106,20 +122,35 @@ export function WorkspaceAccess({
 
       <div className="mt-6 border-t border-[var(--rule)] pt-5">
         <h2 className="font-[family-name:var(--font-display)] text-lg font-semibold text-[var(--ink)]">
-          Start fresh
+          Try the live simulation
         </h2>
         <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-          Creates an isolated workspace and issues a one-time recovery key so
-          you can reopen your pipelines from another browser.
+          Built for hackathon judges and quick walkthroughs: spins up a real
+          isolated SQLite workspace with a{" "}
+          <span className="font-mono text-xs text-[var(--ink)]">
+            Checkout API → Fulfillment CRM
+          </span>{" "}
+          pipeline so you can trigger drift, inspect real proofs, approve
+          repairs, and acknowledge delivery.
         </p>
-        <div className="mt-4">
+        <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
+            type="button"
+            className="btn-vermilion"
+            disabled={busy}
+            onClick={launchDemo}
+          >
+            <Send size={15} />
+            {busy ? "Starting demo…" : "Launch live demo"}
+          </button>
+          <button
+            type="button"
             className="primary"
             disabled={busy}
             onClick={() => enter(true)}
           >
             <ShieldCheck size={15} />
-            {busy ? "Creating…" : "Create workspace"}
+            {busy ? "Creating…" : "Create empty workspace"}
           </button>
         </div>
       </div>

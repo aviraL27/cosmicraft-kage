@@ -131,6 +131,36 @@ export function Workbench() {
     p?.events.filter((e) => e.status === "delivered").length ?? 0;
   const quarantinedCount = inc?.proof.length ?? 0;
 
+  async function simulate(
+    preset: "healthy" | "rename" | "camel" | "nested" | "deliver",
+  ) {
+    if (!p || busy) return;
+    setBusy(true);
+    setPalette(false);
+    setMessage("");
+    try {
+      const res = await request("pipelines/" + p.id + "/simulate", { preset });
+      setDraft(null);
+      if (preset === "deliver") {
+        setMessage(
+          `Receiver acknowledged ${res.delivered} event${res.delivered === 1 ? "" : "s"} → Delivered.`,
+        );
+      } else if (preset === "healthy") {
+        setMessage("Valid webhook ingested → Ready for delivery.");
+      } else {
+        setMessage(
+          `Drifted webhook (${preset}) quarantined — inspect the synthesized patch & dry-run proof below.`,
+        );
+        if (res.id) setSelected(res.id);
+      }
+      await refresh();
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "Simulation failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function action(kind: string) {
     if (!p || busy) return;
     setBusy(true);
@@ -295,6 +325,11 @@ export function Workbench() {
             setRecovery(key || "");
             setAccess("open");
           }}
+          onDemo={() => {
+            setRecovery("");
+            setLoaded(false);
+            setAccess("open");
+          }}
         />
       ) : access === "loading" ? (
         <section className="setup" role="status">
@@ -443,6 +478,60 @@ export function Workbench() {
               setCredentials={setCredentials}
             />
           )}
+
+          {/* Live Simulation Bar (real backend events in SQLite) */}
+          <div
+            className="mb-3 flex flex-wrap items-center justify-between gap-2 border-y border-[var(--rule)] py-2.5"
+            role="region"
+            aria-label="Live backend simulation controls"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--vermilion)]">
+                Simulate
+              </span>
+              <button
+                type="button"
+                className="px-2.5 py-1 text-xs"
+                disabled={busy}
+                onClick={() => simulate("healthy")}
+              >
+                + Valid event
+              </button>
+              <button
+                type="button"
+                className="px-2.5 py-1 text-xs"
+                disabled={busy}
+                onClick={() => simulate("rename")}
+              >
+                Drift: rename
+              </button>
+              <button
+                type="button"
+                className="px-2.5 py-1 text-xs"
+                disabled={busy}
+                onClick={() => simulate("camel")}
+              >
+                Drift: camelCase
+              </button>
+              <button
+                type="button"
+                className="px-2.5 py-1 text-xs"
+                disabled={busy}
+                onClick={() => simulate("nested")}
+              >
+                Drift: nested + type
+              </button>
+            </div>
+            <button
+              type="button"
+              className="btn-verified px-2.5 py-1 text-xs"
+              disabled={busy || readyCount === 0}
+              onClick={() => simulate("deliver")}
+            >
+              <CheckCheck size={13} aria-hidden="true" />
+              Acknowledge delivery ({readyCount})
+            </button>
+          </div>
 
           {/* Metrics Row */}
           <div className="metrics" role="region" aria-label="Pipeline metrics">

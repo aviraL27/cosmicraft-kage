@@ -2,10 +2,16 @@ services:
   - type: web
     name: driftguard
     runtime: node
-    plan: free
+    plan: starter
+    disk:
+      name: workspace-data
+      mountPath: /var/data
+      sizeGB: 1
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /
     envVars:
+      - key: DRIFTGUARD_DB
+        value: /var/data/driftguard.sqlite
       - key: NODE_VERSION
         value: 22.23.0

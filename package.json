@@ -6,12 +6,17 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "next typegen && tsc --noEmit"
+    "typecheck": "next typegen && tsc --noEmit",
+    "test:workspace": "node --test tests/workspace.mjs",
+    "test:smoke": "node --test tests/smoke.mjs",
+    "test:edge": "node --test tests/edge-cases.mjs",
+    "test:all": "node --test tests/workspace.mjs tests/smoke.mjs tests/edge-cases.mjs"
   },
   "engines": {
     "node": ">=22.13.0"
   },
   "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^6.0.1",
     "@fontsource-variable/geist": "^6.0.1",
     "@fontsource-variable/geist-mono": "^6.0.1",
     "@fontsource-variable/space-grotesk": "^6.0.1",

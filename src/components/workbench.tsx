@@ -4,15 +4,18 @@ import { useCallback, useEffect, useState } from "react";
 import { Command } from "cmdk";
 import {
   Activity,
+  ArrowRight,
   Check,
   CheckCheck,
   Clock,
   Command as CommandIcon,
   Download,
   FileWarning,
+  Home,
   KeyRound,
   LogOut,
   Plus,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
@@ -82,6 +85,19 @@ export function Workbench() {
   const [audit, setAudit] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [shortcutLabel, setShortcutLabel] = useState("Ctrl K");
+
+  useEffect(() => {
+    const isApple =
+      typeof navigator !== "undefined" &&
+      /mac|iphone|ipad|ipod/i.test(
+        (navigator as Navigator & { userAgentData?: { platform?: string } })
+          .userAgentData?.platform ||
+          navigator.platform ||
+          navigator.userAgent,
+      );
+    if (isApple) setShortcutLabel("⌘K");
+  }, []);
 
   const refresh = useCallback(async () => {
     setAll(await request("pipelines"));
@@ -147,9 +163,23 @@ export function Workbench() {
     }
   }
 
+  async function closeWorkspace() {
+    setPalette(false);
+    try {
+      await request("workspace/close", {});
+      window.location.reload();
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+  }
+
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if (
+        access === "open" &&
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "k"
+      ) {
         e.preventDefault();
         setPalette((v) => !v);
         return;
@@ -159,6 +189,7 @@ export function Workbench() {
         setAudit(false);
         return;
       }
+      const tag = (e.target as HTMLElement | null)?.tagName ?? "";
       if (
         e.repeat ||
         e.altKey ||
@@ -166,7 +197,7 @@ export function Workbench() {
         e.ctrlKey ||
         palette ||
         audit ||
-        /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName)
+        /INPUT|TEXTAREA|SELECT/.test(tag)
       )
         return;
 
@@ -236,27 +267,22 @@ export function Workbench() {
             <button
               type="button"
               onClick={() => setPalette(true)}
-              className="px-3 py-1.5 text-xs"
+              aria-haspopup="dialog"
+              aria-expanded={palette}
+              className="cmdk-trigger px-3 py-1.5 text-xs"
             >
-              <CommandIcon size={13} />
+              <CommandIcon size={13} aria-hidden="true" />
               <span>Commands</span>
               <kbd className="rounded border border-[var(--rule)] bg-[var(--bg-paper-alt)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ink-secondary)]">
-                Ctrl K
+                {shortcutLabel}
               </kbd>
             </button>
             <button
               type="button"
               className="px-3 py-1.5 text-xs"
-              onClick={async () => {
-                try {
-                  await request("workspace/close", {});
-                  window.location.reload();
-                } catch (e) {
-                  setMessage((e as Error).message);
-                }
-              }}
+              onClick={closeWorkspace}
             >
-              <LogOut size={13} />
+              <LogOut size={13} aria-hidden="true" />
               <span>Close workspace</span>
             </button>
           </div>
@@ -578,7 +604,7 @@ export function Workbench() {
               <h2 id="event-stream-heading">Event stream</h2>
               <div className="stream">
                 {!p.events.length && (
-                  <div className="rounded-[var(--control)] border border-dashed border-[var(--rule-strong)] bg-[var(--bg-paper)] p-4">
+                  <div className="py-6">
                     <p className="m-0 text-sm text-[var(--ink-secondary)]">
                       Waiting for your first webhook.
                     </p>
@@ -763,10 +789,10 @@ export function Workbench() {
             <section aria-labelledby="agent-trace-heading">
               <h2 id="agent-trace-heading">Agent trace</h2>
               {inc ? (
-                <div className="space-y-2">
+                <div className="divide-y divide-[var(--rule)] border-t border-[var(--rule)]">
                   {inc.trace.map((s) => (
                     <p
-                      className="trace m-0 rounded-[var(--control)] border border-[var(--rule)] bg-[var(--bg-paper)] px-2.5 py-2 text-xs text-[var(--ink)]"
+                      className="trace m-0 py-2.5 text-xs text-[var(--ink)]"
                       key={s.label}
                     >
                       <Check
@@ -775,7 +801,7 @@ export function Workbench() {
                         aria-hidden="true"
                       />
                       <span>{s.label}</span>
-                      <small className="ml-auto font-mono text-[10px] text-[var(--ink-muted)]">
+                      <small className="ml-auto font-mono text-[10px] text-[var(--ink-muted)] tabular-nums">
                         {new Date(s.at).toLocaleTimeString()}
                       </small>
                     </p>
@@ -790,7 +816,7 @@ export function Workbench() {
               <hr />
 
               <h2 id="approval-gate-heading">Approval gate</h2>
-              <p className="text-sm text-[var(--ink-secondary)]">
+              <p className="text-sm text-[var(--ink-secondary)] tabular-nums">
                 {inc
                   ? passes +
                     " / " +
@@ -800,28 +826,32 @@ export function Workbench() {
               </p>
 
               {/* State legend for grayscale-clear Verified vs Ready vs Delivered */}
-              <div className="my-3 rounded-[var(--control)] border border-[var(--rule)] bg-[var(--bg-paper)] p-3 text-xs text-[var(--ink-secondary)]">
-                <div className="flex items-center justify-between py-0.5">
+              <div className="my-3 divide-y divide-[var(--rule)] border-y border-[var(--rule)] text-xs text-[var(--ink-secondary)]">
+                <div className="flex items-center justify-between py-2">
                   <span className="font-mono font-semibold text-[var(--verified)]">
                     Verified
                   </span>
-                  <span>
+                  <span className="tabular-nums">
                     {inc
                       ? `${passes}/${inc.proof.length} dry-run`
                       : "Contract OK"}
                   </span>
                 </div>
-                <div className="flex items-center justify-between py-0.5">
+                <div className="flex items-center justify-between py-2">
                   <span className="font-mono font-semibold text-[var(--vermilion)]">
                     Ready
                   </span>
-                  <span>{readyCount} awaiting receiver</span>
+                  <span className="tabular-nums">
+                    {readyCount} awaiting receiver
+                  </span>
                 </div>
-                <div className="flex items-center justify-between py-0.5">
+                <div className="flex items-center justify-between py-2">
                   <span className="font-mono font-semibold text-[var(--ink)]">
                     Delivered
                   </span>
-                  <span>{deliveredCount} acknowledged</span>
+                  <span className="tabular-nums">
+                    {deliveredCount} acknowledged
+                  </span>
                 </div>
               </div>
 
@@ -853,26 +883,26 @@ export function Workbench() {
               )}
 
               {audit && (
-                <div className="mt-3 space-y-1.5 border-t border-[var(--rule)] pt-3">
+                <div className="mt-3 divide-y divide-[var(--rule)] border-t border-[var(--rule)]">
                   {p.audits.length === 0 && (
-                    <p className="m-0 text-xs text-[var(--ink-muted)]">
+                    <p className="m-0 py-3 text-xs text-[var(--ink-muted)]">
                       No approvals yet.
                     </p>
                   )}
                   {p.audits.map((a) => (
                     <a
-                      className="report flex items-center justify-between rounded-[var(--control)] border border-[var(--rule)] bg-[var(--bg-paper)] px-2.5 py-2 text-xs text-[var(--ink)] hover:border-[var(--ink)]"
+                      className="report flex items-center justify-between py-2.5 text-xs text-[var(--ink)] hover:text-[var(--vermilion)]"
                       key={a.incident}
                       href={"/api/incidents/" + a.incident + "/audit"}
                     >
-                      <span className="inline-flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 tabular-nums">
                         <Download
                           size={13}
                           className="text-[var(--verified)]"
                         />
                         {new Date(a.approved).toLocaleTimeString()}
                       </span>
-                      <span className="font-mono text-[11px] text-[var(--ink-secondary)]">
+                      <span className="font-mono text-[11px] text-[var(--ink-secondary)] tabular-nums">
                         {a.proof.length} events
                       </span>
                     </a>
@@ -894,44 +924,250 @@ export function Workbench() {
       )}
 
       <Command.Dialog
-        open={access === "open" && !!p && palette}
+        open={access === "open" && palette}
         onOpenChange={setPalette}
         label="Console commands"
-        title="Console commands"
       >
-        <Command.Input placeholder="Search commands…" autoFocus />
+        <Command.Input placeholder="Search commands, pipelines, or events…" autoFocus />
         <Command.List>
-          <Command.Empty className="px-3 py-4 text-center font-mono text-xs text-[var(--ink-muted)]">
-            No commands found
-          </Command.Empty>
-          <Command.Item disabled={!verified} onSelect={() => action("approve")}>
-            Approve verified repair
-          </Command.Item>
-          <Command.Item
-            onSelect={() => {
-              setPalette(false);
-              setAudit(true);
-            }}
-          >
-            Open audit log
-          </Command.Item>
-          <Command.Item
-            onSelect={() => {
-              setPalette(false);
-              setConnected((v) => !v);
-            }}
-          >
-            {connected ? "Hide connection details" : "Show connection details"}
-          </Command.Item>
-          <Command.Item
-            onSelect={() => {
-              setPalette(false);
-              setCreating(true);
-            }}
-          >
-            New pipeline
-          </Command.Item>
+          <Command.Empty>No matching commands.</Command.Empty>
+
+          {p && !creating && !recovery && (
+            <Command.Group heading="Repair actions">
+              <Command.Item
+                value="approve verified repair drain"
+                disabled={!verified || busy}
+                onSelect={() => void action("approve")}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ShieldCheck size={14} className="text-[var(--verified)]" />
+                  Approve &amp; drain verified repair
+                  {inc ? ` (${inc.proof.length})` : ""}
+                </span>
+                <kbd className="rounded border border-[var(--rule)] bg-[var(--bg-paper)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ink-muted)]">
+                  A
+                </kbd>
+              </Command.Item>
+
+              {inc && draft !== null && (
+                <Command.Item
+                  value="verify edited patch diagnose"
+                  disabled={busy}
+                  onSelect={() => void action("verify")}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Check size={14} className="text-[var(--vermilion)]" />
+                    Verify edited patch
+                  </span>
+                </Command.Item>
+              )}
+
+              <Command.Item
+                value="connection details keys webhook outbox"
+                onSelect={() => {
+                  setPalette(false);
+                  setConnected((v) => !v);
+                }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <KeyRound size={14} className="text-[var(--ink-secondary)]" />
+                  {connected
+                    ? "Hide connection details"
+                    : "Show connection details"}
+                </span>
+              </Command.Item>
+
+              <Command.Item
+                value="audit log history approvals"
+                onSelect={() => {
+                  setPalette(false);
+                  setAudit((v) => !v);
+                }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Download size={14} className="text-[var(--ink-secondary)]" />
+                  {audit ? "Hide audit log" : "Open audit log"} ({p.audits.length})
+                </span>
+              </Command.Item>
+
+              {p.audits.length > 0 && (
+                <Command.Item
+                  value="export download latest audit packet"
+                  onSelect={() => {
+                    setPalette(false);
+                    const latest = p.audits[0];
+                    if (latest) {
+                      window.location.href =
+                        "/api/incidents/" + latest.incident + "/audit";
+                    }
+                  }}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Download size={14} className="text-[var(--verified)]" />
+                    Export latest audit packet
+                  </span>
+                </Command.Item>
+              )}
+            </Command.Group>
+          )}
+
+          {p && !creating && !recovery && (
+            <>
+              <Command.Separator />
+              <Command.Group heading="Diagnosis view">
+                {(["Schema diff", "Transform", "Replay"] as const).map((t) => (
+                  <Command.Item
+                    key={t}
+                    value={`view tab ${t.toLowerCase()}`}
+                    onSelect={() => {
+                      setTab(t);
+                      setPalette(false);
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Activity size={14} className="text-[var(--ink-secondary)]" />
+                      Switch to {t}
+                    </span>
+                    {tab === t && (
+                      <span className="font-mono text-[10px] text-[var(--verified)]">
+                        Active
+                      </span>
+                    )}
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            </>
+          )}
+
+          {p && !creating && !recovery && p.events.length > 0 && (
+            <>
+              <Command.Separator />
+              <Command.Group heading="Recent events">
+                {p.events.slice(0, 5).map((ev) => (
+                  <Command.Item
+                    key={ev.id}
+                    value={`event ${ev.id} ${ev.status}`}
+                    onSelect={() => {
+                      setSelected(ev.id);
+                      setTab(ev.status === "quarantined" ? "Schema diff" : "Replay");
+                      setPalette(false);
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-2 font-mono text-xs tabular-nums">
+                      <ArrowRight size={12} className="text-[var(--ink-muted)]" />
+                      {ev.id.slice(0, 8)}
+                    </span>
+                    <span className="font-mono text-[10px] uppercase text-[var(--ink-muted)]">
+                      {ev.status}
+                    </span>
+                  </Command.Item>
+                ))}
+              </Command.Group>
+            </>
+          )}
+
+          {!recovery && (
+            <>
+              <Command.Separator />
+              <Command.Group heading="Pipelines">
+                {all.map((item) => (
+                  <Command.Item
+                    key={item.id}
+                    value={`pipeline ${item.source} ${item.target} ${item.id}`}
+                    onSelect={() => {
+                      setId(item.id);
+                      setCreating(false);
+                      setConnected(false);
+                      setSelected("");
+                      setDraft(null);
+                      setMessage("");
+                      setPalette(false);
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Activity size={14} className="text-[var(--ink-secondary)]" />
+                      {item.source} → {item.target}
+                    </span>
+                    {p?.id === item.id && !creating && (
+                      <span className="font-mono text-[10px] text-[var(--verified)]">
+                        Current
+                      </span>
+                    )}
+                  </Command.Item>
+                ))}
+
+                {creating ? (
+                  <Command.Item
+                    value="cancel new pipeline back"
+                    onSelect={() => {
+                      setCreating(false);
+                      setPalette(false);
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <ArrowRight size={14} className="text-[var(--ink-secondary)]" />
+                      Back to active pipeline
+                    </span>
+                  </Command.Item>
+                ) : (
+                  <Command.Item
+                    value="new create connect pipeline"
+                    onSelect={() => {
+                      setCreating(true);
+                      setPalette(false);
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Plus size={14} className="text-[var(--vermilion)]" />
+                      {p ? "New pipeline" : "Connect your first pipeline"}
+                    </span>
+                  </Command.Item>
+                )}
+              </Command.Group>
+            </>
+          )}
+
+          <Command.Separator />
+          <Command.Group heading="Workspace">
+            <Command.Item
+              value="refresh reload sync pipelines"
+              onSelect={() => {
+                setPalette(false);
+                refresh().catch((e) => setMessage((e as Error).message));
+              }}
+            >
+              <span className="inline-flex items-center gap-2">
+                <RefreshCw size={14} className="text-[var(--ink-secondary)]" />
+                Refresh pipelines
+              </span>
+            </Command.Item>
+            <Command.Item
+              value="home landing page overview"
+              onSelect={() => {
+                setPalette(false);
+                window.location.href = "/";
+              }}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Home size={14} className="text-[var(--ink-secondary)]" />
+                Go to landing page
+              </span>
+            </Command.Item>
+            <Command.Item
+              value="close lock sign out workspace"
+              onSelect={() => void closeWorkspace()}
+            >
+              <span className="inline-flex items-center gap-2">
+                <LogOut size={14} className="text-[var(--ink-secondary)]" />
+                Close workspace
+              </span>
+            </Command.Item>
+          </Command.Group>
         </Command.List>
+        <div className="cmdk-footer">
+          <span>↑↓ Navigate · ↵ Run · Esc Close</span>
+          <span className="tabular-nums">{shortcutLabel}</span>
+        </div>
       </Command.Dialog>
     </main>
   );

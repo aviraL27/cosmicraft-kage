@@ -104,7 +104,7 @@ export function WorkspaceAccess({
         </div>
       </div>
 
-      <div className="mt-6 rounded-[var(--panel)] border border-[var(--rule)] bg-[var(--bg-paper)] p-5">
+      <div className="mt-6 border-t border-[var(--rule)] pt-5">
         <h2 className="font-[family-name:var(--font-display)] text-lg font-semibold text-[var(--ink)]">
           Start fresh
         </h2>
@@ -346,9 +346,9 @@ export function Connection({
         </span>
       </div>
 
-      <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <div className="mt-5 grid grid-cols-1 divide-y divide-[var(--rule)] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
         {/* Source ingestion */}
-        <div className="rounded-[var(--control)] border border-[var(--rule)] bg-[var(--bg-paper)] p-4">
+        <div className="pb-5 lg:pr-6 lg:pb-0">
           <h3 className="flex items-center gap-2 font-[family-name:var(--font-display)] text-base font-semibold text-[var(--ink)]">
             <Send size={15} className="text-[var(--vermilion)]" />
             1. Connect your source
@@ -373,7 +373,7 @@ export function Connection({
         </div>
 
         {/* Destination relay */}
-        <div className="rounded-[var(--control)] border border-[var(--rule)] bg-[var(--bg-paper)] p-4">
+        <div className="pt-5 lg:pl-6 lg:pt-0">
           <h3 className="flex items-center gap-2 font-[family-name:var(--font-display)] text-base font-semibold text-[var(--ink)]">
             <Terminal size={15} className="text-[var(--verified)]" />
             2. Connect your destination
@@ -416,14 +416,16 @@ export function Connection({
       </div>
 
       {/* Key rotation controls */}
-      <div className="mt-5 grid grid-cols-1 gap-4 border-t border-[var(--rule)] pt-4 md:grid-cols-2">
-        {(["producer", "consumer"] as const).map((role) => {
+      <div className="mt-5 grid grid-cols-1 divide-y divide-[var(--rule)] border-t border-[var(--rule)] pt-4 md:grid-cols-2 md:divide-x md:divide-y-0">
+        {(["producer", "consumer"] as const).map((role, index) => {
           const roleLabel = role === "producer" ? "Source" : "Destination";
           const value = keys[role];
           return (
             <div
               key={role}
-              className="rounded-[var(--control)] border border-[var(--rule)] bg-[var(--bg-paper)] p-3.5"
+              className={
+                index === 0 ? "pb-4 md:pr-6 md:pb-0" : "pt-4 md:pl-6 md:pt-0"
+              }
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label

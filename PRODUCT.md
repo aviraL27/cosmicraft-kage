@@ -1,16 +1,20 @@
 # DriftGuard
-DriftGuard catches upstream webhook contract changes before malformed events reach downstream systems. A judge can inject drift, inspect the proposed repair, verify every queued input and approve replay in one browser session.
+
+People connect a JSON-producing application to a named downstream receiver. A workspace begins empty and owns its own contracts, events, transform approvals and delivery queue.
+
+## Operator journey
+
+Create a workspace and save its recovery key. Register a pipeline with a known-good payload. Connect its source key to a producer and its destination key to an HTTP relay or custom consumer. The console shows actual ingested inputs, contract failures and downstream acknowledgments.
 
 ## Repair contract
-1. Accept a JSON object for a known pipeline and validate it against its canonical contract.
-2. Preserve the original input and quarantine failures in a dead-letter queue.
-3. Diagnose missing paths, moves, type changes and unsupported formats. Synthesize a declarative transform using configured model assistance or deterministic rules.
-4. Run the candidate against every queued event. Display individual results and permit edits.
-5. Require explicit human approval of the verified candidate, revalidate the queue and install the patch before draining.
-6. Record original inputs, transformed outputs, replay proof, approver and timestamp in an append-only incident report.
+
+1. Persist the input and validate it against the user's inferred contract.
+2. Quarantine failures with the original payload and field-level errors.
+3. Diagnose changes, propose a declarative transform and verify every pending input.
+4. Require operator approval of the current proposal revision.
+5. Install the patch, expose repaired events to the consumer and record the replay proof.
+6. Mark events delivered after acknowledgment. Retry abandoned deliveries using a time-limited lease.
 
 ## Surfaces
-The editorial landing page introduces silent webhook failures with an interactive packet rail and a miniature sandbox. The console supports three seeded pipelines, an event inspector, diff studio, agent trace, approval gate, audit export and reset. Shortcuts include Cmd/Ctrl+K, I, A and Escape.
 
-## Demo environment
-Use one Node server and an in-memory store. Judges need no credentials. Delivered events represent a simulated downstream sink. Start with Stripe Billing → HubSpot, Shopify Orders → ERP and Auth Events → Analytics.
+The landing page explains the workflow using an architectural illustration. The authenticated console supports pipeline creation, credentials, schema inspection, patch editing, verification, approval and audit export. SQLite on persistent disk retains workspace state across restarts.

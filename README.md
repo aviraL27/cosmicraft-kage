@@ -1,83 +1,72 @@
-﻿# DriftGuard
+# DriftGuard
 
-DriftGuard catches webhook contract changes that would otherwise drop billing, order or identity data. It preserves each broken input, proposes a field mapping, and tests that mapping against every event in the dead-letter queue. An operator can inspect or edit the transform before approving replay.
+DriftGuard monitors JSON webhooks for contract changes. Each workspace starts empty. Its owner supplies the source, destination and a known-good payload. Real requests populate the event stream, replay proofs and audit history.
+
+## Connect a pipeline
+
+1. Open `/app`, choose **Create workspace** and save the recovery key. **Open workspace** restores access from another browser.
+2. Name your source and destination. Paste one known-good JSON object from the source and choose **Create pipeline**. The server infers required field paths and types, discards the example and starts the queue at zero.
+3. Open **Connection details** and save the source and destination keys. Each key is displayed when issued. Replacing a key invalidates the previous key for that role.
+4. Configure your producer to POST JSON to the displayed webhook URL with `Content-Type: application/json` and `Authorization: Bearer <source key>`. Send an actual event. HTTP 202 confirms durable intake. The response gives the event ID, status and validation errors.
+5. Configure delivery using the relay below. Valid payloads enter the **ready** queue. **Delivered** means a consumer acknowledged the event. The supplied relay acknowledges only after the destination returns HTTP 2xx.
+6. If a field moves or changes type, inspect the quarantined event in **Schema diff**. Review **Transform** and **Replay**, then **Approve & drain**. Approval installs the verified patch and makes the repaired events available to the destination. The next matching event automatically uses the installed transform.
+7. Open **Audit log** to download the original inputs, patch, replay results, approving workspace ID and timestamp.
+
+### Send your first event from PowerShell
+
+Use a file containing an actual JSON object from your source. Paste your issued URL and source key when prompted.
+
+```powershell
+$webhook = Read-Host 'Webhook URL from Connection details'
+$sourceKey = Read-Host 'Source key'
+$eventFile = Read-Host 'Path to JSON payload'
+Invoke-RestMethod -Method Post -Uri $webhook -ContentType 'application/json' `
+  -Headers @{ Authorization = "Bearer $sourceKey" } -Body (Get-Content -Raw -LiteralPath $eventFile)
+```
+
+The source must support JSON and bearer authentication. For providers with their own signature scheme or fixed headers, use a producer adapter that verifies the provider signature and forwards the JSON with the pipeline key.
+
+### Deliver to your destination
+
+Download **driftguard-relay.mjs** from Connection details. Run it with Node.js 22.13+ on a machine that can reach both DriftGuard and your receiving HTTP endpoint. This also supports private destinations. On PowerShell:
+
+```powershell
+$env:DRIFTGUARD_OUTBOX = Read-Host 'Outbox URL from Connection details'
+$env:DRIFTGUARD_CONSUMER_KEY = Read-Host 'Destination key'
+$env:DESTINATION_URL = Read-Host 'Receiving HTTP endpoint'
+node ./driftguard-relay.mjs
+```
+
+Set `DESTINATION_TOKEN` when your receiver expects bearer authentication. Keep the relay running for continuous delivery. Use HTTPS for remote endpoints. Loopback HTTP is supported for local development.
+
+For a custom consumer, POST `{}` to `<outbox URL>/claim` with the destination key as a Bearer token. An empty queue returns `{"event":null}`. A claim contains an event ID, payload and lease receipt. After processing succeeds, POST the ID and receipt to `<outbox URL>/ack`. Unacknowledged claims become eligible for retry after 60 seconds. Delivery is at least once. The relay sends an `Idempotency-Key` containing the stable event ID so receivers can deduplicate retries.
 
 ## Run locally
-
-Use Node.js 22.13 or newer.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open [the landing page](http://localhost:3000) or [the operations console](http://localhost:3000/app). Three pipelines are seeded at startup. The landing-page preview runs against an isolated billing pipeline. The console and webhook API share live state.
-
-For an optimized build, run `npm run build` followed by `npm start`. Run `npm run typecheck` for a standalone TypeScript check. Fonts ship with the application.
-
-## Agent architecture
-
-```mermaid
-flowchart LR
-  A[Webhook input] --> B[Apply installed transforms]
-  B --> C{Contract valid?}
-  C -->|Yes| D[Delivered event stream]
-  C -->|No| E[Preserve input in DLQ]
-  E --> F[Synthesize declarative patch]
-  F --> G[Dry-run every queued event]
-  G --> H{All pass?}
-  H -->|No| F
-  H -->|Yes| I[Operator review and approval]
-  I --> J[Recheck revision and replay]
-  J --> D
-  J --> K[Append incident report]
-```
-
-The deterministic synthesizer matches field-name tokens, traverses nested objects, coerces numeric and boolean strings, normalizes enum case, and supports schema-declared defaults. Ambiguous matches stay in quarantine. Approval checks the proposal revision and reruns validation before changing live state. A schema pass confirms type and enum compatibility. The operator reviews whether the mapping preserves business meaning.
-
-Optionally copy `.env.example` to `.env.local` and set `OPENAI_API_KEY`. Model review receives the contract, candidate and validation errors. Timeout, invalid output or a failed model proposal falls back to deterministic synthesis.
-
-## Send a webhook
+Open [the console](http://localhost:3000/app). SQLite stores workspaces, hashed credentials, contracts, inputs, queued deliveries, approved patches and audit reports in `data/driftguard.sqlite`. For model-assisted review, set `OPENAI_API_KEY` in `.env.local`. The deterministic engine runs without credentials. Model review receives schema definitions, candidate operations and verification errors.
 
 ```sh
-curl -X POST http://localhost:3000/api/webhooks/stripe \
-  -H "Content-Type: application/json" \
-  -d '{"buyer":{"contact":{"email":"mira@example.test"}},"amount":"4900","currency":"usd"}'
+npm run build
+npm run typecheck
+node --test tests/workspace.mjs
 ```
 
-The response includes the event ID, original input, delivery status and field-level errors. A quarantined event returns HTTP 202. Open the Stripe pipeline in the console to review the incident.
-
-| Method | Path | Operation |
-| --- | --- | --- |
-| GET | /api/pipelines | Pipeline contracts, stream, proofs and audit history |
-| POST | /api/webhooks/{pipelineId} | Ingest one payload |
-| POST | /api/pipelines/{pipelineId}/inject | Ingest six events using the selected preset |
-| POST | /api/incidents/{incidentId}/diagnose | Synthesize and verify, or submit an edited patch with its revision |
-| POST | /api/incidents/{incidentId}/approve | Submit the verified revision, install the patch and drain the queue |
-| GET | /api/incidents/{incidentId}/audit | Download the approved repair report |
-| POST | /api/pipelines/{pipelineId}/reset | Clear the selected stream, active incident and installed transforms |
-
-Pipeline IDs are `stripe`, `shopify` and `auth`. Injection accepts a JSON object with a `preset` of `rename`, `nest`, `type_shift` or `combo`. Reset retains completed audit reports for the server session.
-
-## Three-minute judging script
-
-| Time | Action |
-| --- | --- |
-| 0:00–0:30 | On the landing page, run the drift preview. Show how a renamed email leaves an otherwise valid billing record unusable. |
-| 0:30–1:00 | Launch the console. Select Stripe Billing, choose Nested object move, and inject drift with **I**. Inspect a quarantined event and its missing-field error. |
-| 1:00–1:45 | Open Transform to inspect the source path and canonical destination. In Replay, compare the repaired output and the six individual validation checks. |
-| 1:45–2:20 | Press **A** to approve. Watch the queue clear, inspect the replayed events, and download the audit JSON. |
-| 2:20–3:00 | Inject the same drift again. The installed transform handles the next burst immediately. Switch pipelines or reset Stripe for the next judge. |
+The integration test starts an isolated temporary server and destination. It checks ownership, role separation, nested drift, approval, persistence across restart, real relay delivery, installed transforms and key replacement.
 
 ## Deployment
 
-The included [Render blueprint](render.yaml) describes a single Node web service with the production build and start commands. Push the project to the configured repository, create a Render Blueprint from that repository and open the service URL after the build succeeds.
+Run one Node web service backed by a persistent volume. Install dependencies with `npm ci --include=dev`, build with `npm run build` and serve with `npm start`. Set `DRIFTGUARD_DB` to a writable SQLite path on the volume. Terminate HTTPS at the host.
 
-This hackathon sandbox uses synthetic fixtures, a simulated downstream destination, and one shared process-local store. Restarting the server clears events, patches and reports. Operators share the same approval identity. Use demo payloads on a public instance.
+The [Render blueprint](render.yaml) declares a **paid Starter service and a 1 GB persistent disk**. Review the charges in Render before provisioning. Share the deployed `/app` URL. Each user creates their own workspace and configures their source and consumer. Back up the volume and protect access to it, since it contains webhook payloads. [Render persistent disks](https://render.com/docs/disks)
 
-## Project map
+## Contract and scale
 
-- [Product brief](PRODUCT.md) and [design system](DESIGN.md)
-- [Validation, synthesis and replay engine](src/lib)
-- [HTTP routes](src/app/api)
-- [Landing and console components](src/components)
+Nested object paths and primitive types are inferred from the owner's sample. Extra fields pass through. Arrays are checked as arrays, with their elements retained. A null example requires null at that path. Repairs copy or coerce values into canonical fields. Uncertain or unsuccessful repairs stay queued for review.
+
+This implementation targets low-volume pipelines. It stores each pipeline as a transactional SQLite snapshot and loads its event history for inspection. A high-volume deployment needs paginated event storage, retention and quotas. One recovery key identifies a workspace, so approval history identifies the workspace rather than an individual team member.
+

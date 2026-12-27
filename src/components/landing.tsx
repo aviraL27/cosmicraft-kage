@@ -1,4 +1,5 @@
 "use client";
+import { useReducedMotion } from "./use-reduced-motion";
 
 import {
   useEffect,
@@ -6,15 +7,14 @@ import {
   useState,
   useCallback,
   type KeyboardEvent,
-  type ReactNode,
+
 } from "react";
 import Link from "next/link";
-import Lenis from "lenis";
+import { request } from "./request";
 import {
   AnimatePresence,
   motion,
   useMotionValueEvent,
-  useReducedMotion,
   useScroll,
   useSpring,
   useTransform,
@@ -33,7 +33,7 @@ import {
 
 type RepairStage = "original" | "patch" | "result";
 type ApprovalState = "idle" | "stamping" | "ready" | "delivered";
-type SpatialSide = "left" | "right" | "center";
+
 
 const EXAMPLE_EMAIL = "maya@northwind.example";
 
@@ -85,12 +85,11 @@ const REPAIR_STAGES: {
     caption:
       "A declarative rename rule maps the incoming path to the contract field. Nothing is sent to your receiver yet.",
     file: "repair.transform.json",
-    code: `{
-  "op": "map",
-  "from": "buyer.contact.email",
-  "to": "customer_email",
-  "preserve": "${EXAMPLE_EMAIL}"
-}`,
+    code: `[{
+  "kind": "copy",
+  "from": ["buyer", "contact", "email"],
+  "to": "/customer_email"
+}]`,
   },
   {
     id: "result",
@@ -101,78 +100,22 @@ const REPAIR_STAGES: {
     code: `{
   "event": "order.paid",
   "amount": 14900,
+  "buyer": { "contact": { "email": "${EXAMPLE_EMAIL}" } },
   "customer_email": "${EXAMPLE_EMAIL}"
 }`,
   },
 ];
 
-function SpatialStage({
-  side,
-  reduced,
-  className,
-  children,
-}: {
-  side: SpatialSide;
-  reduced: boolean;
-  className?: string;
-  children: ReactNode;
-}) {
-  const stageRef = useRef<HTMLDivElement>(null);
-  const { scrollYProgress } = useScroll({
-    target: stageRef,
-    offset: ["start end", "end start"],
+function PaperHandoff({reverse=false}:{reverse?:boolean}) {
+  const ref=useRef<HTMLDivElement>(null);
+  const reduced=useReducedMotion();
+  const {scrollYProgress}=useScroll({target:ref,offset:["start 92%","end 25%"]});
+  // The printed registration target travels on the centerline of a curved receipt.
+  const mark=useTransform(scrollYProgress,t=>{
+    const x=640*t, y=34-20*Math.sin(2*Math.PI*t);
+    return `translate(${x}px, ${y}px)`;
   });
-  const smoothProgress = useSpring(scrollYProgress, STAGE_SPRING);
-
-  const xInput = [0, 0.28, 0.72, 1];
-  const xOutput =
-    side === "left"
-      ? [-72, 0, 0, 40]
-      : side === "right"
-        ? [72, 0, 0, -40]
-        : [0, 0, 0, 0];
-  const yOutput = side === "center" ? [28, 0, 0, -16] : [14, 0, 0, -10];
-  const rotateYOutput =
-    side === "left"
-      ? [14, 0, 0, -8]
-      : side === "right"
-        ? [-14, 0, 0, 8]
-        : [0, 0, 0, 0];
-  const rotateXOutput = side === "center" ? [5, 0, 0, -2] : [4, 0, 0, -2];
-
-  const x = useTransform(smoothProgress, xInput, xOutput);
-  const y = useTransform(smoothProgress, xInput, yOutput);
-  const rotateY = useTransform(smoothProgress, xInput, rotateYOutput);
-  const rotateX = useTransform(smoothProgress, xInput, rotateXOutput);
-  const scale = useTransform(smoothProgress, xInput, [0.96, 1, 1, 0.985]);
-  const opacity = useTransform(smoothProgress, xInput, [0.22, 1, 1, 0.65]);
-
-  if (reduced) {
-    return <div className={className}>{children}</div>;
-  }
-
-  return (
-    <div
-      ref={stageRef}
-      className={className}
-      style={{ perspective: 1400, transformStyle: "preserve-3d" }}
-    >
-      <motion.div
-        style={{
-          x,
-          y,
-          rotateY,
-          rotateX,
-          scale,
-          opacity,
-          transformStyle: "preserve-3d",
-          willChange: "transform, opacity",
-        }}
-      >
-        {children}
-      </motion.div>
-    </div>
-  );
+  return <div ref={ref} className="paper-handoff" aria-hidden="true"><svg viewBox="0 0 640 68" preserveAspectRatio="none"><g transform={reverse?"translate(640 0) scale(-1 1)":undefined}><path d="M-8 34 Q80 5 160 14 T320 34 Q400 63 480 54 T648 34" fill="none" stroke="var(--rule)" strokeWidth="16"/><path d="M-8 33 Q80 4 160 13 T320 33 Q400 62 480 53 T648 33" fill="none" stroke="var(--bg-card)" strokeWidth="14"/><motion.g style={reduced?undefined:{transform:mark}} transform={reduced?"translate(320 34)":undefined} stroke="var(--vermilion)" fill="none"><circle r="5"/><path d="M-8 0H8M0 -8V8"/></motion.g></g></svg></div>;
 }
 
 export function Landing() {
@@ -189,12 +132,19 @@ export function Landing() {
 
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  // Natural Lenis smooth scrolling — never pins or traps mobile swipes.
-  useEffect(() => {
-    if (reduced) return;
-    const lenis = new Lenis({ autoRaf: true, anchors: true });
-    return () => lenis.destroy();
-  }, [reduced]);
+  const [hasWorkspace,setHasWorkspace]=useState(false);
+  useEffect(()=>{request("workspace").then(w=>setHasWorkspace(!!w.id)).catch(()=>{});},[]);
+  const [launching,setLaunching]=useState(false),[launchError,setLaunchError]=useState("");
+  async function launchDemo(){
+    if(launching)return;
+    setLaunching(true);setLaunchError("");
+    try{
+      // Preserve an existing workspace session when returning from the landing page.
+      const workspace=await request("workspace");
+      if(!workspace.id) await request("demo/start",{});
+      window.location.assign("/app");
+    }catch(e){setLaunchError(e instanceof Error?e.message:"Could not open the demo");setLaunching(false);}
+  }
 
   // Track active scene for the header registration mark.
   useEffect(() => {
@@ -454,7 +404,7 @@ Content-Type: application/json
           id="hero"
           ref={heroRef}
           aria-labelledby="hero-heading"
-          className="grid grid-cols-1 items-center gap-10 border-b border-rule py-12 sm:py-16 lg:grid-cols-12 lg:gap-12 lg:py-20"
+          className="opening-layout"
         >
           <div className="lg:col-span-6 xl:pl-8">
             <h1
@@ -466,7 +416,7 @@ Content-Type: application/json
                 lineHeight: 0.98,
               }}
             >
-              Catch the change before it reaches your customer.
+              Catch the change <em>before it reaches your customer.</em>
             </h1>
 
             <p className="mt-6 max-w-[50ch] text-[clamp(1rem,1.2vw,1.18rem)] leading-[1.6] text-ink-secondary">
@@ -475,24 +425,9 @@ Content-Type: application/json
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-5">
-              <MotionLink
-                href="/app"
-                whileHover={reduced ? undefined : { y: -2, scale: 1.02 }}
-                whileTap={reduced ? undefined : { scale: 0.97, y: 1 }}
-                transition={TACTILE_SPRING}
-                className="button primary px-5 py-3 text-[0.95rem]"
-              >
-                Connect a pipeline <ArrowRight size={16} aria-hidden="true" />
-              </MotionLink>
-              <motion.a
-                href="#incoming"
-                whileHover={reduced ? undefined : { x: 2 }}
-                whileTap={reduced ? undefined : { scale: 0.98 }}
-                transition={TACTILE_SPRING}
-                className="inline-flex items-center gap-1.5 text-[0.95rem] font-medium text-ink-secondary underline decoration-rule-strong underline-offset-4 transition-colors hover:text-vermilion hover:decoration-vermilion"
-              >
-                Follow an event <ArrowDown size={15} aria-hidden="true" />
-              </motion.a>
+              <button className="button primary" onClick={launchDemo} disabled={launching}>{launching?"Opening…":hasWorkspace?"Resume workspace":"Launch live demo"} <ArrowRight size={16}/></button>
+              <Link href="/app" className="hero-connect">Connect a pipeline ↗</Link>
+              {launchError && <p role="alert">{launchError}</p>}
             </div>
           </div>
 
@@ -517,19 +452,13 @@ Content-Type: application/json
                       willChange: "transform",
                     }
               }
-              whileHover={
-                reduced
-                  ? undefined
-                  : { y: -4, rotateX: 1.5, rotateY: -2, scale: 1.008 }
-              }
-              transition={TACTILE_SPRING}
-              className="relative rounded-[12px] border border-rule bg-card p-3 shadow-[var(--shadow-soft)] sm:p-5"
             >
               <HeroReaderScene active />
             </motion.div>
           </div>
         </section>
 
+        <PaperHandoff/>
         {/* Scene 2 — The incoming event */}
         <section
           id="incoming"
@@ -537,7 +466,7 @@ Content-Type: application/json
           className="scroll-mt-20 border-b border-rule py-16 sm:py-24"
         >
           <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12 xl:pl-8">
-            <SpatialStage side="left" reduced={reduced} className="lg:col-span-5">
+            <div className="lg:col-span-5">
               <p className="eyebrow">
                 <span
                   aria-hidden="true"
@@ -560,13 +489,9 @@ Content-Type: application/json
                 Payment card artwork is original and illustrative only; no
                 third-party endorsement is implied.
               </p>
-            </SpatialStage>
+            </div>
 
-            <SpatialStage
-              side="right"
-              reduced={reduced}
-              className="lg:col-span-7"
-            >
+            <div className="lg:col-span-7">
               <figure className="m-0 rounded-[12px] border border-rule bg-card p-3 shadow-[var(--shadow-soft)] sm:p-5">
                 <IncomingTokenScene fieldName="buyer.contact.email" active />
                 <figcaption className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3 font-mono text-xs text-ink-muted">
@@ -574,10 +499,11 @@ Content-Type: application/json
                   <span className="text-ink">buyer.contact.email</span>
                 </figcaption>
               </figure>
-            </SpatialStage>
+            </div>
           </div>
         </section>
 
+        <PaperHandoff reverse/>
         {/* Scene 3 — The mismatch */}
         <section
           id="mismatch"
@@ -586,7 +512,7 @@ Content-Type: application/json
           className="scroll-mt-20 border-b border-rule py-16 sm:py-24"
         >
           <div className="xl:pl-8">
-            <SpatialStage side="left" reduced={reduced}>
+            <div>
               <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
                 <div>
                   <p className="eyebrow">
@@ -615,9 +541,9 @@ Content-Type: application/json
                   . The diverter routes it intact into quarantine.
                 </p>
               </div>
-            </SpatialStage>
+            </div>
 
-            <SpatialStage side="right" reduced={reduced} className="mt-8">
+            <div className="mt-8">
               <figure className="m-0 rounded-[12px] border border-rule bg-card p-3 shadow-[var(--shadow-soft)] sm:p-5">
                 <MismatchTrayScene
                   progress={effectiveMismatchProgress}
@@ -638,7 +564,7 @@ Content-Type: application/json
                   <span>Illustrated example</span>
                 </figcaption>
               </figure>
-            </SpatialStage>
+            </div>
           </div>
         </section>
 
@@ -649,7 +575,7 @@ Content-Type: application/json
           className="scroll-mt-20 border-b border-rule py-16 sm:py-24"
         >
           <div className="xl:pl-8">
-            <SpatialStage side="left" reduced={reduced} className="max-w-[54ch]">
+            <div className="max-w-[54ch]">
               <p className="eyebrow">
                 <span
                   aria-hidden="true"
@@ -663,15 +589,11 @@ Content-Type: application/json
               >
                 Inspect the patch without losing the value.
               </h2>
-            </SpatialStage>
+            </div>
 
             <div className="mt-8 grid grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-10">
               {/* Artwork left */}
-              <SpatialStage
-                side="left"
-                reduced={reduced}
-                className="lg:col-span-6"
-              >
+              <div className="lg:col-span-6">
                 <motion.div
                   key={repairStage}
                   initial={reduced ? false : { scale: 0.985 }}
@@ -686,14 +608,10 @@ Content-Type: application/json
                     verified={repairStage === "result"}
                   />
                 </motion.div>
-              </SpatialStage>
+              </div>
 
               {/* Crisp typeset transform right — single sheet, no nested inner border box */}
-              <SpatialStage
-                side="right"
-                reduced={reduced}
-                className="lg:col-span-6"
-              >
+              <div className="lg:col-span-6">
                 <div
                   role="tablist"
                   aria-label="Repair bench stages"
@@ -796,11 +714,12 @@ Content-Type: application/json
                     </motion.div>
                   </AnimatePresence>
                 </div>
-              </SpatialStage>
+              </div>
             </div>
           </div>
         </section>
 
+        <PaperHandoff/>
         {/* Scene 5 — The approval gate */}
         <section
           id="approval"
@@ -808,7 +727,7 @@ Content-Type: application/json
           className="scroll-mt-20 border-b border-rule py-16 sm:py-24"
         >
           <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12 xl:pl-8">
-            <SpatialStage side="left" reduced={reduced} className="lg:col-span-5">
+            <div className="lg:col-span-5">
               <p className="eyebrow">
                 <span
                   aria-hidden="true"
@@ -820,7 +739,7 @@ Content-Type: application/json
                 id="approval-heading"
                 className="mt-3 font-display text-[clamp(1.85rem,3.4vw,2.75rem)] font-semibold leading-[1.06] tracking-[-0.03em] text-ink"
               >
-                Verified is not delivered until you press the stamp.
+                Approve the repair. Then confirm delivery.
               </h2>
               <p className="mt-4 max-w-[46ch] text-base leading-[1.65] text-ink-secondary">
                 Try the illustrated gate below. It runs strictly in your browser
@@ -940,13 +859,9 @@ Content-Type: application/json
                   )}
                 </AnimatePresence>
               </div>
-            </SpatialStage>
+            </div>
 
-            <SpatialStage
-              side="right"
-              reduced={reduced}
-              className="lg:col-span-7"
-            >
+            <div className="lg:col-span-7">
               <motion.figure
                 animate={
                   !reduced && approvalState === "delivered"
@@ -977,7 +892,7 @@ Content-Type: application/json
                   </span>
                 </figcaption>
               </motion.figure>
-            </SpatialStage>
+            </div>
           </div>
         </section>
 
@@ -988,7 +903,7 @@ Content-Type: application/json
           className="scroll-mt-20 border-b border-rule py-16 sm:py-24"
         >
           <div className="xl:pl-8">
-            <SpatialStage side="left" reduced={reduced} className="max-w-[56ch]">
+            <div className="max-w-[56ch]">
               <p className="eyebrow">
                 <span
                   aria-hidden="true"
@@ -1002,14 +917,10 @@ Content-Type: application/json
               >
                 Three steps from empty workspace to real replay.
               </h2>
-            </SpatialStage>
+            </div>
 
             <div className="mt-10 grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-12">
-              <SpatialStage
-                side="left"
-                reduced={reduced}
-                className="space-y-8 lg:col-span-6"
-              >
+              <div className="space-y-8 lg:col-span-6">
                 <ol className="m-0 list-none space-y-6 p-0">
                   <li className="border-t border-rule pt-4">
                     <div className="flex items-baseline gap-4">
@@ -1080,13 +991,9 @@ Content-Type: application/json
                     Read setup guide &amp; repository ↗
                   </a>
                 </div>
-              </SpatialStage>
+              </div>
 
-              <SpatialStage
-                side="right"
-                reduced={reduced}
-                className="space-y-6 lg:col-span-6"
-              >
+              <div className="space-y-6 lg:col-span-6">
                 <div className="rounded-[10px] border border-rule bg-card p-4 shadow-[var(--shadow-soft)]">
                   <div className="mb-3 flex items-center justify-between gap-2 border-b border-rule pb-2.5 font-mono text-xs">
                     <span className="text-ink-secondary">
@@ -1139,7 +1046,7 @@ Content-Type: application/json
                 <div className="rounded-[12px] border border-rule bg-card p-3 shadow-[var(--shadow-soft)] sm:p-4">
                   <RelayCutawayObject active deliveredCount={3} />
                 </div>
-              </SpatialStage>
+              </div>
             </div>
           </div>
         </section>
@@ -1149,7 +1056,7 @@ Content-Type: application/json
           className="border-t-0 py-20 sm:py-28 xl:pl-8"
           style={{ display: "block", borderTop: 0 }}
         >
-          <SpatialStage side="center" reduced={reduced}>
+          <div>
             <div className="flex flex-col items-start justify-between gap-10 lg:flex-row lg:items-end">
               <div className="relative pt-14">
                 <div className="pointer-events-none absolute -top-2 left-6 sm:left-10">
@@ -1195,7 +1102,7 @@ Content-Type: application/json
               <span>AI Agent Hackathon 2026 · Cosmicraft Labs</span>
               <span>Warm paper sorting room for webhook reliability</span>
             </div>
-          </SpatialStage>
+          </div>
         </footer>
       </main>
     </div>

@@ -1,127 +1,811 @@
 "use client";
-import { useEffect, useRef } from "react";
+
+import { useEffect, useRef, useState, useCallback, type KeyboardEvent } from "react";
 import Link from "next/link";
 import Lenis from "lenis";
-import { motion, useReducedMotion, useScroll } from "framer-motion";
 import {
-  ArrowRight,
-  ArrowUpRight,
-  GitPullRequest,
-  Archive,
-  ShieldCheck,
-  History,
-} from "lucide-react";
+  useMotionValueEvent,
+  useReducedMotion,
+  useScroll,
+  useTransform,
+} from "framer-motion";
+import { ArrowDown, ArrowRight, RotateCcw, Check } from "lucide-react";
 import { Brand } from "./brand";
-import { Instrument } from "./instrument";
+import { GhostMascot } from "./mascot";
+import {
+  HeroReaderScene,
+  IncomingTokenScene,
+  MismatchTrayScene,
+  RepairBenchObject,
+  ApprovalStampObject,
+  RelayCutawayObject,
+} from "./objects";
+
+type RepairStage = "original" | "patch" | "result";
+type ApprovalState = "idle" | "stamping" | "ready" | "delivered";
+
+const EXAMPLE_EMAIL = "maya@northwind.example";
+
+const REPAIR_STAGES: {
+  id: RepairStage;
+  label: string;
+  caption: string;
+  file: string;
+  code: string;
+}[] = [
+  {
+    id: "original",
+    label: "Original",
+    caption: "Incoming payload arrives nested under buyer.contact.email. Validation stops because customer_email is missing.",
+    file: "incoming.json",
+    code: `{
+  "event": "order.paid",
+  "amount": 14900,
+  "buyer": {
+    "contact": {
+      "email": "${EXAMPLE_EMAIL}"
+    }
+  }
+}`,
+  },
+  {
+    id: "patch",
+    label: "Patch",
+    caption: "A declarative rename rule maps the incoming path to the contract field. Nothing is sent to your receiver yet.",
+    file: "repair.transform.json",
+    code: `{
+  "op": "map",
+  "from": "buyer.contact.email",
+  "to": "customer_email",
+  "preserve": "${EXAMPLE_EMAIL}"
+}`,
+  },
+  {
+    id: "result",
+    label: "Result",
+    caption: "Dry-run proof checks the repaired event against the contract. The exact same email passes intact.",
+    file: "verified.json",
+    code: `{
+  "event": "order.paid",
+  "amount": 14900,
+  "customer_email": "${EXAMPLE_EMAIL}"
+}`,
+  },
+];
+
 export function Landing() {
-  const section = useRef<HTMLElement>(null),
-    reduced = useReducedMotion();
-  const { scrollYProgress } = useScroll({
-    target: section,
-    offset: ["start end", "end center"],
-  });
+  const reduced = useReducedMotion();
+  const mismatchRef = useRef<HTMLElement>(null);
+  const [mismatchProgress, setMismatchProgress] = useState(0);
+  const [repairStage, setRepairStage] = useState<RepairStage>("original");
+  const [approvalState, setApprovalState] = useState<ApprovalState>("idle");
+  const [copiedCurl, setCopiedCurl] = useState(false);
+
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  // Natural Lenis smooth scrolling — never pins or traps mobile swipes.
   useEffect(() => {
     if (reduced) return;
     const lenis = new Lenis({ autoRaf: true, anchors: true });
     return () => lenis.destroy();
   }, [reduced]);
+
+  // Continuous scroll-linked registration mismatch inside Scene 3.
+  const { scrollYProgress } = useScroll({
+    target: mismatchRef,
+    offset: ["start end", "end start"],
+  });
+  const mappedProgress = useTransform(scrollYProgress, [0.18, 0.72], [0, 1]);
+
+  useMotionValueEvent(mappedProgress, "change", (latest) => {
+    if (!reduced) {
+      setMismatchProgress(Math.max(0, Math.min(1, latest)));
+    }
+  });
+
+  const effectiveMismatchProgress = reduced ? 1 : mismatchProgress;
+
+  const activeRepair =
+    REPAIR_STAGES.find((stage) => stage.id === repairStage) ?? REPAIR_STAGES[0];
+
+  const handleTabKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    let nextIndex = index;
+    if (event.key === "ArrowRight") {
+      nextIndex = (index + 1) % REPAIR_STAGES.length;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (index - 1 + REPAIR_STAGES.length) % REPAIR_STAGES.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = REPAIR_STAGES.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    const nextStage = REPAIR_STAGES[nextIndex];
+    setRepairStage(nextStage.id);
+    tabRefs.current[nextIndex]?.focus();
+  };
+
+  const handleApproveExample = useCallback(() => {
+    if (approvalState !== "idle") return;
+    if (reduced) {
+      setApprovalState("ready");
+      return;
+    }
+    setApprovalState("stamping");
+  }, [approvalState, reduced]);
+
+  const handleStampComplete = useCallback(() => {
+    setApprovalState((current) => (current === "stamping" ? "ready" : current));
+  }, []);
+
+  const handleAcknowledgeReceiver = useCallback(() => {
+    if (approvalState !== "ready") return;
+    setApprovalState("delivered");
+  }, [approvalState]);
+
+  const handleReplayExample = useCallback(() => {
+    setApprovalState("idle");
+  }, []);
+
+  const webhookExample = `POST /api/webhooks/<pipeline-id>
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{
+  "event": "order.paid",
+  "buyer": {
+    "contact": {
+      "email": "${EXAMPLE_EMAIL}"
+    }
+  }
+}`;
+
+  const handleCopySnippet = async () => {
+    try {
+      await navigator.clipboard.writeText(webhookExample);
+      setCopiedCurl(true);
+      setTimeout(() => setCopiedCurl(false), 1800);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts; ignore silently.
+    }
+  };
+
+  const approvalCaption =
+    approvalState === "idle"
+      ? "Awaiting operator approval"
+      : approvalState === "stamping"
+        ? "Applying approval mark..."
+        : approvalState === "ready"
+          ? "Ready for delivery"
+          : "Delivered";
+
+  const approvalSubcaption =
+    approvalState === "idle"
+      ? "The dry-run proof is clean, but nothing leaves the sorting room until an operator signs off."
+      : approvalState === "stamping"
+        ? "Recording the verified transform in the illustrated audit log."
+        : approvalState === "ready"
+          ? "Operator approved. The repaired strip is queued for receiver acknowledgment."
+          : "Receiver acknowledged receipt of the repaired payload. Cycle complete.";
+
   return (
-    <main className="landing">
-      <header>
-        <Brand />
-        <nav>
-          <a href="#process">How it works</a>
-          <Link href="/app">Workspace</Link>
-        </nav>
-        <Link className="button" href="/app">
-          Launch console <ArrowUpRight size={15} />
-        </Link>
+    <div className="min-h-svh bg-paper text-ink">
+      {/* Restrained light-mode header — no frosted pill clutter */}
+      <header
+        className="sticky top-0 z-30 border-b border-rule bg-paper"
+        style={{ display: "block" }}
+      >
+        <div className="mx-auto flex h-[70px] w-full max-w-[1440px] items-center justify-between gap-4 px-5 sm:px-8 lg:px-14">
+          <Brand size={28} />
+
+          <div className="hidden sm:block">
+            <nav
+              aria-label="Primary"
+              className="flex items-center gap-8 text-sm font-medium text-ink-secondary"
+            >
+              <a
+                href="#incoming"
+                className="transition-colors hover:text-vermilion"
+              >
+                How it works
+              </a>
+              <a
+                href="#setup"
+                className="transition-colors hover:text-vermilion"
+              >
+                Setup
+              </a>
+            </nav>
+          </div>
+
+          <Link
+            href="/app"
+            className="button primary whitespace-nowrap px-4 py-2 text-sm"
+          >
+            Open workspace <ArrowRight size={15} aria-hidden="true" />
+          </Link>
+        </div>
       </header>
-      <section className="hero">
-        <div className="hero-copy">
-          <div className="eyebrow">
-            <i /> WEBHOOK RELIABILITY AGENT
-          </div>
-          <h1>
-            Webhooks <br />
-            break silently.
-            <br />
-            <em>
-              DriftGuard <br />
-              heals them.
-            </em>
-          </h1>
-          <p>
-            Catch payload drift, verify a repair against every quarantined
-            event, and replay the queue with one approval.
-          </p>
-          <div className="actions">
-            <Link className="button primary" href="/app">
-              Connect your pipeline <ArrowRight size={16} />
-            </Link>
-          </div>
-        </div>
-        <Instrument />
-      </section>
-      <section id="process" ref={section} className="story">
-        <div className="eyebrow">REPAIR SEQUENCE</div>
-        <h2>The silent failure loop.</h2>
-        <svg
-          className="progress"
-          viewBox="0 0 100 1"
-          preserveAspectRatio="none"
+
+      <main className="relative mx-auto max-w-[1440px] px-5 sm:px-8 lg:px-14">
+        {/* Continuous paper-strip spine on desktop linking the 7 scenes */}
+        <div
           aria-hidden="true"
+          className="pointer-events-none absolute top-0 bottom-24 left-6 hidden w-px border-l border-dashed border-rule-strong lg:left-10 xl:block"
+        />
+
+        {/* Scene 1 — Hero */}
+        <section
+          aria-labelledby="hero-heading"
+          className="grid grid-cols-1 items-center gap-10 border-b border-rule py-12 sm:py-16 lg:grid-cols-12 lg:gap-12 lg:py-20"
         >
-          <motion.path
-            d="M0 .5H100"
-            stroke="var(--accent-signal)"
-            style={{ pathLength: reduced ? 1 : scrollYProgress }}
-          />
-        </svg>
-        <div className="sequence">
-          {[
-            [
-              "Detect",
-              "Check each incoming event against its canonical contract.",
-            ],
-            [
-              "Quarantine",
-              "Keep the original payload and the exact validation error.",
-            ],
-            [
-              "Synthesize & verify",
-              "Test a declarative repair against the entire queue.",
-            ],
-            ["Drain", "Approve the transform and replay every verified event."],
-          ].map(([h, b]) => (
-            <div key={h}>
-              <h3>{h}</h3>
-              <p>{b}</p>
+          <div className="lg:col-span-6 xl:pl-8">
+            <h1
+              id="hero-heading"
+              className="font-display font-semibold tracking-[-0.035em] text-ink"
+              style={{
+                margin: 0,
+                fontSize: "clamp(2.45rem, 5.1vw, 4.75rem)",
+                lineHeight: 0.98,
+              }}
+            >
+              Catch the change before it reaches your customer.
+            </h1>
+
+            <p className="mt-6 max-w-[50ch] text-[clamp(1rem,1.2vw,1.18rem)] leading-[1.6] text-ink-secondary">
+              DriftGuard catches broken webhooks, tests a repair against the
+              queue, and lets you approve the replay.
+            </p>
+
+            <div className="mt-8 flex flex-wrap items-center gap-5">
+              <Link
+                href="/app"
+                className="button primary px-5 py-3 text-[0.95rem]"
+              >
+                Connect a pipeline <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+              <a
+                href="#incoming"
+                className="inline-flex items-center gap-1.5 text-[0.95rem] font-medium text-ink-secondary underline decoration-rule-strong underline-offset-4 transition-colors hover:text-vermilion hover:decoration-vermilion"
+              >
+                Follow an event <ArrowDown size={15} aria-hidden="true" />
+              </a>
             </div>
-          ))}
-        </div>
-      </section>
-      <section className="capabilities">
-        {[
-          [GitPullRequest, "Deterministic replay"],
-          [Archive, "Durable quarantine"],
-          [ShieldCheck, "Human approval"],
-          [History, "Incident audit trail"],
-        ].map(([Icon, title]) => {
-          const Glyph = Icon as typeof History;
-          return (
-            <div key={String(title)}>
-              <Glyph size={20} />
-              {String(title)}
+          </div>
+
+          <div className="lg:col-span-6">
+            <div className="relative rounded-[12px] border border-rule bg-card p-3 shadow-[var(--shadow-soft)] sm:p-5">
+              <HeroReaderScene active />
             </div>
-          );
-        })}
-      </section>
-      <footer>
-        <Brand />
-        <span>Built for AI Agent Hackathon 2026 · Cosmicraft Labs</span>
-        <a href="https://github.com/aviraL27/cosmicraft-kage">Repository ↗</a>
-      </footer>
-    </main>
+          </div>
+        </section>
+
+        {/* Scene 2 — The incoming event */}
+        <section
+          id="incoming"
+          aria-labelledby="incoming-heading"
+          className="scroll-mt-20 border-b border-rule py-16 sm:py-24"
+        >
+          <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12 xl:pl-8">
+            <div className="lg:col-span-5">
+              <p className="eyebrow">
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-1.5 w-1.5 rounded-full bg-vermilion"
+                />
+                01 / Incoming event
+              </p>
+              <h2
+                id="incoming-heading"
+                className="mt-3 font-display text-[clamp(1.85rem,3.4vw,2.75rem)] font-semibold leading-[1.06] tracking-[-0.03em] text-ink"
+              >
+                Every webhook starts as a paper slip.
+              </h2>
+              <p className="mt-4 max-w-[46ch] text-base leading-[1.65] text-ink-secondary">
+                A payment event arrives carrying a nested field your receiver
+                never agreed to read. DriftGuard inspects the strip at the gate
+                before downstream jobs fail silently.
+              </p>
+              <p className="mt-5 border-l-2 border-rule-strong pl-3 font-mono text-xs leading-relaxed text-ink-muted">
+                Payment card artwork is original and illustrative only; no
+                third-party endorsement is implied.
+              </p>
+            </div>
+
+            <div className="lg:col-span-7">
+              <figure className="m-0 rounded-[12px] border border-rule bg-card p-3 shadow-[var(--shadow-soft)] sm:p-5">
+                <IncomingTokenScene fieldName="buyer.contact.email" active />
+                <figcaption className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3 font-mono text-xs text-ink-muted">
+                  <span>Receipt strip emerging from reader slot</span>
+                  <span className="text-ink">buyer.contact.email</span>
+                </figcaption>
+              </figure>
+            </div>
+          </div>
+        </section>
+
+        {/* Scene 3 — The mismatch */}
+        <section
+          id="mismatch"
+          ref={mismatchRef}
+          aria-labelledby="mismatch-heading"
+          className="scroll-mt-20 border-b border-rule py-16 sm:py-24"
+        >
+          <div className="xl:pl-8">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+              <div>
+                <p className="eyebrow">
+                  <span
+                    aria-hidden="true"
+                    className="inline-block h-1.5 w-1.5 rounded-full bg-vermilion"
+                  />
+                  02 / The mismatch
+                </p>
+                <h2
+                  id="mismatch-heading"
+                  className="mt-3 font-display text-[clamp(1.85rem,3.4vw,2.75rem)] font-semibold leading-[1.06] tracking-[-0.03em] text-ink"
+                >
+                  When the marks miss, nothing gets lost.
+                </h2>
+              </div>
+              <p className="max-w-[44ch] text-sm leading-relaxed text-ink-secondary sm:text-base">
+                The contract expects{" "}
+                <code className="rounded bg-code px-1.5 py-0.5 font-mono text-[0.88em] text-ink">
+                  customer_email
+                </code>
+                . The payload sends{" "}
+                <code className="rounded bg-code px-1.5 py-0.5 font-mono text-[0.88em] text-vermilion">
+                  buyer.contact.email
+                </code>
+                . The diverter routes it intact into quarantine.
+              </p>
+            </div>
+
+            <figure className="m-0 mt-8 rounded-[12px] border border-rule bg-card p-3 shadow-[var(--shadow-soft)] sm:p-5">
+              <MismatchTrayScene
+                progress={effectiveMismatchProgress}
+                expectedField="customer_email"
+                incomingField="buyer.contact.email"
+              />
+              <figcaption className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-3 font-mono text-xs text-ink-muted">
+                <span>
+                  Contract:{" "}
+                  <strong className="font-semibold text-ink">
+                    customer_email
+                  </strong>{" "}
+                  vs Incoming:{" "}
+                  <strong className="font-semibold text-vermilion">
+                    buyer.contact.email
+                  </strong>
+                </span>
+                <span>Illustrated example</span>
+              </figcaption>
+            </figure>
+          </div>
+        </section>
+
+        {/* Scene 4 — The repair bench */}
+        <section
+          id="repair"
+          aria-labelledby="repair-heading"
+          className="scroll-mt-20 border-b border-rule py-16 sm:py-24"
+        >
+          <div className="xl:pl-8">
+            <div className="max-w-[54ch]">
+              <p className="eyebrow">
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-1.5 w-1.5 rounded-full bg-vermilion"
+                />
+                03 / The repair bench
+              </p>
+              <h2
+                id="repair-heading"
+                className="mt-3 font-display text-[clamp(1.85rem,3.4vw,2.75rem)] font-semibold leading-[1.06] tracking-[-0.03em] text-ink"
+              >
+                Inspect the patch without losing the value.
+              </h2>
+            </div>
+
+            <div className="mt-8 grid grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-10">
+              {/* Artwork left */}
+              <div className="lg:col-span-6">
+                <div className="rounded-[12px] border border-rule bg-card p-3 shadow-[var(--shadow-soft)] sm:p-5">
+                  <RepairBenchObject
+                    stage={repairStage}
+                    expectedField="customer_email"
+                    incomingField="buyer.contact.email"
+                    verified={repairStage === "result"}
+                  />
+                </div>
+              </div>
+
+              {/* Crisp typeset transform right */}
+              <div className="lg:col-span-6">
+                <div
+                  role="tablist"
+                  aria-label="Repair bench stages"
+                  className="inline-flex rounded-[6px] border border-rule-strong bg-paper-alt p-1"
+                >
+                  {REPAIR_STAGES.map((stage, index) => {
+                    const selected = stage.id === repairStage;
+                    return (
+                      <button
+                        key={stage.id}
+                        ref={(el) => {
+                          tabRefs.current[index] = el;
+                        }}
+                        id={`repair-tab-${stage.id}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        aria-controls={`repair-panel-${stage.id}`}
+                        tabIndex={selected ? 0 : -1}
+                        onClick={() => setRepairStage(stage.id)}
+                        onKeyDown={(event) => handleTabKeyDown(event, index)}
+                        style={{
+                          padding: "0.48rem 1rem",
+                          fontFamily: "var(--font-mono)",
+                          fontSize: "0.75rem",
+                          fontWeight: 600,
+                          borderRadius: "4px",
+                          border: selected
+                            ? "1px solid var(--ink)"
+                            : "1px solid transparent",
+                          background: selected
+                            ? "var(--bg-card)"
+                            : "transparent",
+                          color: selected
+                            ? "var(--ink)"
+                            : "var(--ink-secondary)",
+                          boxShadow: selected ? "var(--shadow-soft)" : "none",
+                        }}
+                      >
+                        {stage.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div
+                  id={`repair-panel-${activeRepair.id}`}
+                  role="tabpanel"
+                  aria-labelledby={`repair-tab-${activeRepair.id}`}
+                  className="mt-5 rounded-[10px] border border-rule bg-card p-5 shadow-[var(--shadow-soft)]"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-3 font-mono text-xs">
+                    <span className="text-ink-secondary">
+                      {activeRepair.file}
+                    </span>
+                    <span
+                      className={`status-pill ${
+                        activeRepair.id === "result"
+                          ? "verified"
+                          : activeRepair.id === "patch"
+                            ? "drift"
+                            : "quarantined"
+                      }`}
+                    >
+                      {activeRepair.id === "result"
+                        ? "Verified"
+                        : activeRepair.id === "patch"
+                          ? "Patch staged"
+                          : "Quarantined"}
+                    </span>
+                  </div>
+
+                  <pre className="m-0 mt-4 rounded-[6px] border border-rule bg-code p-4 font-mono text-[0.8rem] leading-[1.7] text-ink">
+                    {activeRepair.code}
+                  </pre>
+
+                  <p className="mt-4 text-sm leading-relaxed text-ink-secondary">
+                    {activeRepair.caption}
+                  </p>
+
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3 font-mono text-xs">
+                    <span className="text-ink-muted">Preserved value</span>
+                    <span className="font-semibold text-ink">
+                      {EXAMPLE_EMAIL}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Scene 5 — The approval gate */}
+        <section
+          id="approval"
+          aria-labelledby="approval-heading"
+          className="scroll-mt-20 border-b border-rule py-16 sm:py-24"
+        >
+          <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-12 xl:pl-8">
+            <div className="lg:col-span-5">
+              <p className="eyebrow">
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-1.5 w-1.5 rounded-full bg-vermilion"
+                />
+                04 / The approval gate
+              </p>
+              <h2
+                id="approval-heading"
+                className="mt-3 font-display text-[clamp(1.85rem,3.4vw,2.75rem)] font-semibold leading-[1.06] tracking-[-0.03em] text-ink"
+              >
+                Verified is not delivered until you press the stamp.
+              </h2>
+              <p className="mt-4 max-w-[46ch] text-base leading-[1.65] text-ink-secondary">
+                Try the illustrated gate below. It runs strictly in your browser
+                and never touches your real workspace.
+              </p>
+
+              <div className="mt-6 rounded-[8px] border border-rule bg-paper-alt p-4">
+                <div
+                  aria-live="polite"
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span className="font-mono text-xs uppercase tracking-[0.06em] text-ink-muted">
+                    Example state
+                  </span>
+                  <span
+                    className={`status-pill ${
+                      approvalState === "delivered"
+                        ? "delivered"
+                        : approvalState === "ready"
+                          ? "ready"
+                          : "verified"
+                    }`}
+                  >
+                    {approvalCaption}
+                  </span>
+                </div>
+                <p className="mt-2.5 text-sm leading-relaxed text-ink-secondary">
+                  {approvalSubcaption}
+                </p>
+              </div>
+
+              <div className="mt-6 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleApproveExample}
+                  disabled={approvalState !== "idle"}
+                  className="btn-vermilion px-4 py-2.5 text-sm"
+                >
+                  Approve example
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAcknowledgeReceiver}
+                  disabled={approvalState !== "ready"}
+                  className="btn-verified px-4 py-2.5 text-sm"
+                >
+                  Acknowledge receiver
+                </button>
+                {(approvalState === "ready" ||
+                  approvalState === "delivered") && (
+                  <button
+                    type="button"
+                    onClick={handleReplayExample}
+                    className="px-3.5 py-2.5 text-sm"
+                  >
+                    <RotateCcw size={14} aria-hidden="true" />
+                    Replay example
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="lg:col-span-7">
+              <figure className="m-0 rounded-[12px] border border-rule bg-card p-3 shadow-[var(--shadow-soft)] sm:p-5">
+                <ApprovalStampObject
+                  state={approvalState}
+                  onStampComplete={handleStampComplete}
+                />
+                <figcaption className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-rule pt-3 font-mono text-xs">
+                  <span
+                    className={
+                      approvalState === "delivered"
+                        ? "font-semibold text-ink"
+                        : approvalState === "ready"
+                          ? "font-semibold text-vermilion"
+                          : "text-ink-muted"
+                    }
+                  >
+                    {approvalCaption}
+                  </span>
+                  <span className="text-ink-muted">
+                    Isolated client-side simulation
+                  </span>
+                </figcaption>
+              </figure>
+            </div>
+          </div>
+        </section>
+
+        {/* Scene 6 — Connect your own pipeline */}
+        <section
+          id="setup"
+          aria-labelledby="setup-heading"
+          className="scroll-mt-20 border-b border-rule py-16 sm:py-24"
+        >
+          <div className="xl:pl-8">
+            <div className="max-w-[56ch]">
+              <p className="eyebrow">
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-1.5 w-1.5 rounded-full bg-vermilion"
+                />
+                05 / Connect your own pipeline
+              </p>
+              <h2
+                id="setup-heading"
+                className="mt-3 font-display text-[clamp(1.85rem,3.4vw,2.75rem)] font-semibold leading-[1.06] tracking-[-0.03em] text-ink"
+              >
+                Three steps from empty workspace to real replay.
+              </h2>
+            </div>
+
+            <div className="mt-10 grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-12">
+              <div className="space-y-8 lg:col-span-6">
+                <ol className="m-0 list-none space-y-6 p-0">
+                  <li className="border-t border-rule pt-4">
+                    <div className="flex items-baseline gap-4">
+                      <span className="font-mono text-xs font-semibold text-vermilion">
+                        01
+                      </span>
+                      <div>
+                        <h3 className="m-0 font-display text-lg font-semibold text-ink">
+                          Create a workspace
+                        </h3>
+                        <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
+                          Open DriftGuard and register a pipeline using one
+                          known-good JSON payload. Your contract starts from
+                          real structure, not guesswork.
+                        </p>
+                      </div>
+                    </div>
+                  </li>
+                  <li className="border-t border-rule pt-4">
+                    <div className="flex items-baseline gap-4">
+                      <span className="font-mono text-xs font-semibold text-vermilion">
+                        02
+                      </span>
+                      <div>
+                        <h3 className="m-0 font-display text-lg font-semibold text-ink">
+                          Send your first webhook
+                        </h3>
+                        <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
+                          Point your webhook source at your generated pipeline
+                          endpoint using the bearer token shown inside the
+                          workspace.
+                        </p>
+                      </div>
+                    </div>
+                  </li>
+                  <li className="border-t border-rule pt-4">
+                    <div className="flex items-baseline gap-4">
+                      <span className="font-mono text-xs font-semibold text-vermilion">
+                        03
+                      </span>
+                      <div>
+                        <h3 className="m-0 font-display text-lg font-semibold text-ink">
+                          Connect your receiver
+                        </h3>
+                        <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
+                          Configure the destination URL so approved replays
+                          forward through the relay and record acknowledgment.
+                        </p>
+                      </div>
+                    </div>
+                  </li>
+                </ol>
+
+                <div className="flex flex-wrap items-center gap-5 pt-2">
+                  <Link href="/app" className="button primary px-5 py-2.5">
+                    Create a workspace <ArrowRight size={15} aria-hidden="true" />
+                  </Link>
+                  <a
+                    href="https://github.com/aviraL27/cosmicraft-kage"
+                    className="text-sm font-medium text-ink-secondary underline decoration-rule-strong underline-offset-4 transition-colors hover:text-vermilion hover:decoration-vermilion"
+                  >
+                    Read setup guide &amp; repository ↗
+                  </a>
+                </div>
+              </div>
+
+              <div className="space-y-6 lg:col-span-6">
+                <div className="rounded-[10px] border border-rule bg-card p-4 shadow-[var(--shadow-soft)]">
+                  <div className="mb-3 flex items-center justify-between gap-2 border-b border-rule pb-2.5 font-mono text-xs">
+                    <span className="text-ink-secondary">
+                      Webhook request shape
+                    </span>
+                      <button
+                      type="button"
+                      onClick={handleCopySnippet}
+                      style={{
+                        padding: "0.28rem 0.65rem",
+                        fontSize: "0.75rem",
+                        boxShadow: "none",
+                      }}
+                    >
+                      {copiedCurl ? (
+                        <>
+                          <Check size={13} aria-hidden="true" /> Copied
+                        </>
+                      ) : (
+                        "Copy"
+                      )}
+                    </button>
+                  </div>
+                  <pre className="m-0 rounded-[6px] border border-rule bg-code p-4 font-mono text-[0.78rem] leading-[1.7] text-ink">
+                    {webhookExample}
+                  </pre>
+                </div>
+
+                {/* RelayCutawayObject is the ONLY illustration in Scene 6 */}
+                <div className="rounded-[12px] border border-rule bg-card p-3 shadow-[var(--shadow-soft)] sm:p-4">
+                  <RelayCutawayObject active deliveredCount={3} />
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Scene 7 — Footer */}
+        <footer
+          className="border-t-0 py-20 sm:py-28 xl:pl-8"
+          style={{ display: "block", borderTop: 0 }}
+        >
+          <div className="flex flex-col items-start justify-between gap-10 lg:flex-row lg:items-end">
+            <div className="relative pt-14">
+              <div className="pointer-events-none absolute -top-2 left-6 sm:left-10">
+                <GhostMascot
+                  pose="footer"
+                  size={74}
+                  label="DriftGuard ghost mascot seated on the wordmark"
+                />
+              </div>
+              <p className="m-0 font-display text-[clamp(3rem,8.5vw,6.8rem)] font-bold leading-[0.88] tracking-[-0.045em] text-ink">
+                DriftGuard
+              </p>
+            </div>
+
+            <div className="flex flex-col items-start gap-4 lg:items-end">
+              <Link
+                href="/app"
+                className="button primary px-6 py-3 text-[0.95rem]"
+              >
+                Open workspace <ArrowRight size={16} aria-hidden="true" />
+              </Link>
+              <div className="flex flex-wrap items-center gap-6 text-sm text-ink-secondary">
+                <a
+                  href="#setup"
+                  className="transition-colors hover:text-vermilion"
+                >
+                  Setup guide
+                </a>
+                <a
+                  href="https://github.com/aviraL27/cosmicraft-kage"
+                  className="transition-colors hover:text-vermilion"
+                >
+                  Repository ↗
+                </a>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-14 flex flex-wrap items-center justify-between gap-4 border-t border-rule pt-6 font-mono text-xs text-ink-muted">
+            <span>AI Agent Hackathon 2026 · Cosmicraft Labs</span>
+            <span>Warm paper sorting room for webhook reliability</span>
+          </div>
+        </footer>
+      </main>
+    </div>
   );
 }

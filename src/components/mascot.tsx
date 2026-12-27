@@ -1,7 +1,8 @@
 "use client";
+import { useReducedMotion } from "./use-reduced-motion";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { motion, useReducedMotion, useSpring } from "framer-motion";
+import { motion, useInView, useSpring } from "framer-motion";
 
 export type GhostPose =
   | "hero"
@@ -97,6 +98,8 @@ export function GhostMascot({
   const reducedMotion = useReducedMotion() ?? false;
   const hostRef = useRef<HTMLDivElement>(null);
 
+  const visible=useInView(hostRef);
+
   // Subtle natural blink state (only active when motion is allowed).
   const [blinking, setBlinking] = useState(false);
 
@@ -119,7 +122,7 @@ export function GhostMascot({
 
   // Occasional composed blink on hero/footer/verify (no jitter).
   useEffect(() => {
-    if (reducedMotion || pose === "compact") return;
+    if (!visible || reducedMotion || pose === "compact" || (pose==="hero" && !interactive)) return;
     let timeoutId: ReturnType<typeof setTimeout>;
     let blinkOffId: ReturnType<typeof setTimeout>;
     const schedule = () => {
@@ -137,7 +140,7 @@ export function GhostMascot({
       clearTimeout(timeoutId);
       clearTimeout(blinkOffId);
     };
-  }, [pose, reducedMotion]);
+  }, [pose, reducedMotion, visible, interactive]);
 
   // External gaze override if provided.
   useEffect(() => {

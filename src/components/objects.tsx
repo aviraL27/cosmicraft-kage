@@ -1,7 +1,8 @@
 "use client";
+import { useReducedMotion } from "./use-reduced-motion";
 
-import { useEffect, useId } from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { useEffect, useId, useRef, useState } from "react";
+import { animate, motion, useInView, useMotionValue, useMotionValueEvent, useTransform } from "framer-motion";
 import { GhostMascot } from "./mascot";
 
 function clamp01(value: number) {
@@ -75,26 +76,48 @@ export function HeroReaderScene({
   const uid = useId().replace(/:/g, "");
   const reducedMotion = useReducedMotion() ?? false;
 
+  const host=useRef<HTMLDivElement>(null);
+  const visible=useInView(host,{amount:0.2});
+  const clock=useMotionValue(0);
+  const played=useRef(false);
+  const [take,setTake]=useState(0);
+  const [phase,setPhase]=useState(0);
+  // All values below are sampled from the same clock, in seconds.
+  useEffect(()=>{
+    if(reducedMotion){clock.set(2.9);return;}
+    if(!active || !visible){if(played.current)clock.set(2.9);return;}
+    if(played.current)return;
+    played.current=true;
+    clock.set(0);
+    const controls=animate(clock,2.9,{duration:2.9,ease:"linear"});
+    const finish=()=>{if(document.hidden){controls.stop();clock.set(2.9);}};
+    document.addEventListener("visibilitychange",finish);
+    return ()=>{controls.stop();document.removeEventListener("visibilitychange",finish);};
+  },[active,visible,reducedMotion,take,clock]);
+  useMotionValueEvent(clock,"change",t=>setPhase(t<0.57?0:t<0.9?1:t<1.99?2:3));
+  const feed=useTransform(clock,[0,.18,.86,1.18,2.9],[0,0,21,25,25]);
+  const roll=useTransform(clock,[0,.18,.84,1.14,2.9],[0,0,290,320,320]);
+  const camera=useTransform(clock,[0,1.78,2.72],[1.105,1.105,1]);
+  const trayX=useTransform(clock,[0,1.46,1.88,2.02], [310,310,-5,0]);
+  const headTilt=useTransform(clock,[0,.58,.91,1.45,2.12,2.78],[0,0,-5,-5,9,2]);
+  const gateOpacity=useTransform(clock,[.8,.9,1.79,2.02],[0,1,1,0]);
+  const tip=useTransform(clock,[0,.16,.86,1.6,2.04,2.18,2.45],[312,312,512,512,544,540,540]);
+  const root=useTransform(clock,[0,1.55,2.05,2.18,2.45],[248,248,344,338,340]);
+  const bend=useTransform(clock,[0,.83,1.07,1.17,1.61,2.08,2.35],[0,0,100,91,91,-9,0]);
+  const fall=useTransform(clock,[0,1.64,2.03,2.16,2.38],[0,0,80,67,74]);
+  const ribbon=useTransform(()=>{
+    const a=root.get(), b=tip.get(), k=bend.get(), y=258+fall.get(), m=(a+b)/2;
+    return `M${a} ${y} C${a+16} ${y+3} ${m-12} ${y+12-k} ${m} ${y+12-k} S${b-8} ${y+30} ${b} ${y+30} l-11 28 C${b-22} ${y+58} ${m+9} ${y+41-k} ${m-10} ${y+41-k} S${a+6} ${y+31} ${a-10} ${y+28} Z`;
+  });
+  const fieldLabel=useTransform(clock,[0,.55,.83,1.46,1.67,2.7],[0,0,1,1,1,1]);
+  const register=useTransform(()=>`translate(${tip.get()-20}px, ${302+fall.get()}px) rotate(12deg)`);
+  const gaze=phase===0?{x:0,y:0}:phase===3?{x:.45,y:1}:{x:.98,y:.65};
   return (
-    <div
-      className={className}
-      style={{
-        position: "relative",
-        width: "100%",
-        maxWidth: 680,
-        margin: "0 auto",
-        aspectRatio: "16 / 10.6",
-      }}
-    >
-      <svg
-        viewBox="0 0 640 424"
-        width="100%"
-        height="100%"
-        fill="none"
-        role="img"
-        aria-label="Mechanical event reader inspecting a moving receipt paper strip while the DriftGuard paper ghost watches"
-        style={{ display: "block", overflow: "visible" }}
-      >
+    <div ref={host} className={`catch-scene ${className ?? ""}`} data-catch-phase={phase}>
+      <div className="catch-caption"><span><i/> {["Reading webhook","Reading webhook","Field mismatch","Quarantined"][phase]}</span><small>Illustrated example</small></div>
+      <motion.div className="catch-field" style={{opacity:fieldLabel}}><span>Expected</span> customer_email<br/><span>Received</span> buyer.contact.email</motion.div>
+      <motion.div className="catch-camera" style={{scale:camera}}>
+      <svg viewBox="0 0 640 424" width="100%" height="100%" fill="none" role="img" aria-label="A webhook receipt jams against a field gate, buckles and drops into a blue quarantine tray.">
         <defs>
           {/* Unified upper-left lighting gradients */}
           <linearGradient id={`${uid}-deck`} x1="0" y1="0" x2="1" y2="1">
@@ -177,18 +200,7 @@ export function HeroReaderScene({
             fill="var(--ink, oklch(18% 0.014 60))"
             fillOpacity="0.08"
           />
-          <motion.g
-            animate={
-              active && !reducedMotion
-                ? { x: [0, 12, 0] }
-                : { x: 0 }
-            }
-            transition={{
-              duration: 4.8,
-              repeat: Infinity,
-              ease: "easeInOut",
-            }}
-          >
+          <motion.g style={{x:feed}}>
             {/* Paper edge thickness */}
             <path
               d="M28 242L236 226L236 254L28 272Z"
@@ -312,18 +324,8 @@ export function HeroReaderScene({
             strokeDasharray="3 3"
           />
           {/* Vermilion registration calibration tick + tiny status dot */}
-          <motion.circle
-            cx="286"
-            cy="202"
-            r="3.8"
-            fill="var(--vermilion, oklch(58% 0.195 28))"
-            animate={
-              active && !reducedMotion
-                ? { opacity: [1, 0.55, 1] }
-                : { opacity: 1 }
-            }
-            transition={{ duration: 2.2, repeat: Infinity, ease: "easeInOut" }}
-          />
+          <circle cx="286" cy="202" r="4" fill="var(--vermilion)"/>
+          <g transform="translate(293 286) skewY(-3)"><circle r="12" fill="var(--ink)" stroke="var(--rule)"/><motion.g style={{rotate:roll,transformOrigin:"0px 0px"}} stroke="var(--bg-card)" strokeWidth="2">{[0,60,120].map(angle=><path key={angle} transform={`rotate(${angle})`} d="M-9 0H9"/>)}</motion.g></g>
           {/* Brushed faceplate fasteners / rivets */}
           {[
             [152, 208],
@@ -358,113 +360,35 @@ export function HeroReaderScene({
           />
           {/* Micro label on reader housing */}
           <text
-            x="164"
+            x="152"
             y="294"
             fill="oklch(96% 0.008 85)"
             fontSize="9.5"
             fontFamily="var(--font-mono, monospace)"
             letterSpacing="0.14em"
           >
-            READER 01 · CONTRACT GATE
+            CONTRACT GATE
           </text>
         </g>
 
-        {/* Emerging narrow paper strip curving down-right onto table */}
-        <g clipPath={`url(#${uid}-strip-out-clip)`}>
-          {/* Contact shadow beneath emerging curl */}
-          <path
-            d="M276 286L448 318L438 338L268 302Z"
-            fill="var(--ink, oklch(18% 0.014 60))"
-            fillOpacity="0.12"
-          />
-        </g>
-        <motion.g
-          animate={
-            active && !reducedMotion
-              ? { x: [0, 8, 0], y: [0, 1.5, 0] }
-              : { x: 0, y: 0 }
-          }
-          transition={{ duration: 4.8, repeat: Infinity, ease: "easeInOut" }}
-        >
-          {/* Matte thickness edge along underside of curl */}
-          <path
-            d="M236 266C296 270 356 282 404 314L394 334C348 302 290 292 230 288Z"
-            fill="oklch(86% 0.016 78)"
-            stroke="var(--ink, oklch(18% 0.014 60))"
-            strokeWidth="1.4"
-            strokeLinejoin="round"
-          />
-          {/* Top bright face of emerging receipt strip */}
-          <path
-            d="M238 258C298 262 358 274 406 306L378 332C334 302 280 290 220 286Z"
-            fill={`url(#${uid}-paper-out)`}
-            stroke="var(--ink, oklch(18% 0.014 60))"
-            strokeWidth="1.8"
-            strokeLinejoin="round"
-          />
-          {/* Hairline printed fields on emerging strip */}
-          <g transform="rotate(8 306 288)">
-            <text
-              x="256"
-              y="286"
-              fill="var(--ink, oklch(18% 0.014 60))"
-              fontSize="10"
-              fontFamily="var(--font-mono, monospace)"
-              fontWeight="600"
-            >
-              customer_email
-            </text>
-            <line
-              x1="256"
-              y1="295"
-              x2="348"
-              y2="295"
-              stroke="var(--rule-strong, oklch(68% 0.016 75))"
-              strokeWidth="1.1"
-              strokeDasharray="3 2.5"
-            />
-          </g>
-          {/* Registration mark on emerging strip */}
-          <Crosshair
-            x={372}
-            y={308}
-            r={5}
-            color="var(--vermilion, oklch(58% 0.195 28))"
-            strokeWidth={1.4}
-          />
+        {/* The tray's back and front lips surround the falling receipt. */}
+        <motion.g style={{x:trayX}} stroke="var(--catch-blue)" strokeWidth="2" strokeLinejoin="round">
+          <path d="M300 344l67-27 213 24-53 49z" fill="var(--catch-glass)"/>
+          <path d="M367 317v-14l212 24 1 14z" fill="var(--catch-lip)"/>
         </motion.g>
-
-        {/* Subtle alignment guide tick pointing to reader shoulder */}
-        <g stroke="var(--ink-muted, oklch(54% 0.012 60))" strokeOpacity="0.45" strokeWidth="1">
-          <line x1="88" y1="158" x2="178" y2="158" strokeDasharray="3 3" />
-          <circle cx="88" cy="158" r="2.2" fill="var(--vermilion, oklch(58% 0.195 28))" stroke="none" />
-        </g>
-        <text
-          x="88"
-          y="148"
-          fill="var(--ink-muted, oklch(54% 0.012 60))"
-          fontSize="9.5"
-          fontFamily="var(--font-mono, monospace)"
-          letterSpacing="0.08em"
-        >
-          INCOMING STRIP
-        </text>
+        <motion.path d={ribbon} fill={`url(#${uid}-paper-out)`} stroke="var(--ink)" strokeWidth="2.4"/>
+        <motion.g style={{transform:register}}><Crosshair x={0} y={0} r={7} color="var(--vermilion)"/></motion.g>
+        <g transform="translate(514 279)"><path d="M0 -18v45l12-5v-41z" fill="var(--ink)"/><path d="M-3 -18l11-6 7 3-12 6z" fill="var(--vermilion)"/></g>
+        <motion.g style={{opacity:gateOpacity}} stroke="var(--vermilion)" strokeWidth="4" strokeLinecap="round"><path d="m496 254 -6-9m18 6 1-13m8 16 9-7"/></motion.g>
+        <motion.g style={{x:trayX}} stroke="var(--catch-blue)" strokeWidth="2" strokeLinejoin="round">
+          <path d="M300 344l227 32v18l-227-32z" fill="var(--catch-lip)"/>
+          <path d="M527 376l53-49v18l-53 49z" fill="var(--catch-glass)"/>
+          <text x="324" y="357" transform="rotate(8 324 357)" fill="var(--catch-blue)" stroke="none" fontFamily="var(--font-mono)" fontWeight="700" fontSize="13">QUARANTINE</text>
+        </motion.g>
       </svg>
-
-      {/* Seated/standing DriftGuard GhostMascot positioned beside the reader's right-rear shoulder */}
-      <div
-        style={{
-          position: "absolute",
-          right: "7%",
-          bottom: "20%",
-          width: "26%",
-          maxWidth: 168,
-          minWidth: 92,
-          pointerEvents: "none",
-        }}
-      >
-        <GhostMascot pose="hero" size={168} interactive label="DriftGuard paper ghost mascot" className="w-full h-auto" />
-      </div>
+      <motion.div className="catch-ghost" style={{rotate:headTilt}}><GhostMascot pose="hero" interactive={false} lookAt={gaze} label="DriftGuard watching the paper gate"/></motion.div>
+      </motion.div>
+      {!reducedMotion && <button className="catch-replay" aria-label="Replay opening animation" onClick={()=>{played.current=false;setTake(n=>n+1);}}>↺ Replay</button>}
     </div>
   );
 }
@@ -490,6 +414,9 @@ export function IncomingTokenScene({
   const uid = useId().replace(/:/g, "");
   const reducedMotion = useReducedMotion() ?? false;
 
+  const sceneRef=useRef<HTMLDivElement>(null);
+  const onScreen=useInView(sceneRef);
+  active=active && onScreen;
   return (
     <svg
       viewBox="0 0 560 320"
@@ -1924,6 +1851,9 @@ export function RelayCutawayObject({
   const uid = useId().replace(/:/g, "");
   const reducedMotion = useReducedMotion() ?? false;
 
+  const sceneRef=useRef<HTMLDivElement>(null);
+  const onScreen=useInView(sceneRef);
+  active=active && onScreen;
   return (
     <svg
       viewBox="0 0 520 220"

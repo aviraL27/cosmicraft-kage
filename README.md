@@ -1,96 +1,177 @@
 # DriftGuard
 
-**Catch broken webhook changes before they break your customers.** When a source app silently renames a field or changes a value's type, DriftGuard holds the bad message aside, builds and proves a repair against every waiting event, waits for human approval, and delivers the fixed JSON with a downloadable audit trail.
+**Catch broken webhook changes before they silently drop your customers' data.**
 
-> New here? Read the plain-English walkthrough, analogy, and 3-minute demo script in **[FLOW.md](./FLOW.md)**.
+When an upstream API renames `customer_email` to `buyer.contact.email`, switches to `camelCase`, or turns `4900` into `"4900"`, DriftGuard holds the mismatched event in quarantine, synthesizes a minimal transform patch, dry-run verifies it against **every** waiting event, waits for human approval, and delivers the repaired payload with an immutable audit packet.
 
-## Try the Demo → Then Plug In Your Real Webhook
+**Live Demo:** [driftguard-kmnk.onrender.com](https://driftguard-kmnk.onrender.com) &nbsp;|&nbsp; **Console:** [/app](https://driftguard-kmnk.onrender.com/app) &nbsp;|&nbsp; **Walkthrough:** [FLOW.md](./FLOW.md)
 
-1. **Try the isolated demo (`/`)** — Walk through the 7-scene paper sorting room story, flip between **Original / Patch / Result**, and tap **Approve example**. It never touches real workspace data.
-2. **Plug in your real webhook (`/app`)** — Create an empty workspace, paste **one known-good JSON sample**, grab your **producer** and **consumer** keys from **Connection details**, and send real HTTP events.
+> Built for **AI Agent Hackathon 2026** by Cosmicraft Labs (*"How can AI agents solve problems that existing solutions have overlooked?"*) — **Open Innovation Track**.
 
-## How It Works
+---
+
+## Try It in 30 Seconds (For Judges & Reviewers)
+
+1. **Open [driftguard-kmnk.onrender.com](https://driftguard-kmnk.onrender.com)** — Watch the 3-second opening catch: the folded-paper ghost spots the mismatch, the receipt buckles, and the blue acrylic quarantine tray catches it. Scroll through the 7-scene sorting room story (`Original / Patch / Result`, tactile approval stamp).
+2. **Click `Launch live demo`** *(top hero button, or go to `/app` → `Launch live demo`)* — Spins up a **real, isolated SQLite workspace** with a `Checkout API → Fulfillment CRM` pipeline (`1 Delivered`, `1 Ready`). Zero signup or setup required.
+3. **Click any `Simulate` button in `/app`** — Every button sends a **real** JSON event through DriftGuard's backend:
+   - **`+ Valid event`** → passes contract straight to **Ready**
+   - **`Drift: rename`** → `customer_email` → `buyer_email`
+   - **`Drift: camelCase`** → `orderId`, `customerEmail`, `amountCents`
+   - **`Drift: nested + type`** → `buyer.contact.email` + `"14900"` string
+4. **Inspect & approve** — Watch the topology branch into the blue **Quarantined** tray, inspect the **Schema diff**, synthesized **Patch**, and **`100% PASS` dry-run proof**, then click **`Approve & drain`** (or press `A`).
+5. **Acknowledge delivery** — Click **`Acknowledge delivery (N)`** to transition **Ready → Delivered** and download the **Audit packet**.
+
+---
+
+## The Problem & How DriftGuard Solves It
+
+Modern apps talk through webhooks (*"Maya just paid \$49"*). When a provider silently alters a field name or type:
+- Nothing crashes loudly.
+- Downstream systems quietly drop orders, receipts, or CRM updates.
+- Standard automation tools fire cryptic alerts and dump engineers into raw JSON logs.
+
+DriftGuard is an **autonomous, human-gated sorting room** that sits between sender and receiver:
 
 ```mermaid
 flowchart LR
     S["Source App"] -->|"POST /api/webhooks/:id"| W{"Matches<br/>contract?"}
     W -- "Yes" --> R["Ready"]
     W -- "No" --> Q["Quarantined"]
-    Q --> V["Synthesize & Verify<br/>Patch (dry-run all)"]
-    V -->|"Approve & drain"| R
+    Q --> V["Synthesize & Verify<br/>(Deterministic + Optional Groq/OpenAI)"]
+    V -->|"100% PASS → Approve & drain"| R
     R -->|"claim (60s lease)"| REL["Relay / Consumer"]
     REL -->|"HTTP 2xx → ack"| D["Delivered"]
 ```
 
-- **Quarantined** — Failed the contract; held out of delivery.
-- **Verified** — Candidate patch passed dry-run validation on every pending event in the incident.
-- **Ready** — Valid (or patch-approved) and waiting in the outbox.
-- **Delivered** — Claimed by a consumer and explicitly acknowledged after HTTP `2xx`.
+### Status Dictionary (Strictly Distinguished)
+| Status | Meaning |
+|---|---|
+| **Quarantined** | Failed the contract; held safely in the blue acrylic tray out of delivery. |
+| **Verified** | Candidate transform patch passed dry-run validation on **every** pending event in the incident. |
+| **Ready** | Valid (or approved & repaired) and queued in the durable outbox. |
+| **Delivered** | Claimed by a consumer/relay and explicitly acknowledged after HTTP `2xx`. |
 
-## Connect a Pipeline (Quick Start)
+---
 
-1. Open `/app`, choose **Create workspace**, and save the recovery key.
-2. Name your source and destination, paste one known-good JSON object, and click **Create pipeline**. The queue starts at zero.
-3. Open **Connection details** and save the **source (producer)** and **destination (consumer)** bearer keys. Rotating a key immediately invalidates the old one.
-4. Send a real event (`application/json`, max 64 KiB). HTTP `202` confirms durable intake with `{ id, status, errors }`:
+## Hybrid Agent Architecture (Zero Hallucinated Deploys)
 
-```powershell
-$webhook = Read-Host 'Webhook URL from Connection details'
-$sourceKey = Read-Host 'Source key'
-$eventFile = Read-Host 'Path to JSON payload'
-Invoke-RestMethod -Method Post -Uri $webhook -ContentType 'application/json' `
-  -Headers @{ Authorization = "Bearer $sourceKey" } -Body (Get-Content -Raw -LiteralPath $eventFile)
-```
+- **Deterministic Core (`src/lib/synthesizer.ts`):** Handles snake_case, `camelCase`, hyphen/dot tokens, nested object moves, and primitive type coercion (`"4900"` → `4900`) locally with zero external API dependencies.
+- **Optional LLM Review (`src/lib/model.ts`):** Natively supports **Groq** (`GROQ_API_KEY`, default `llama-3.3-70b-versatile`) or **OpenAI** (`OPENAI_API_KEY`, default `gpt-4o-mini`) or any custom OpenAI-compatible endpoint (`LLM_BASE_URL` / `LLM_MODEL`).
+  - **Privacy-first:** Only `{ schema, candidate, errors }` are sent — never raw customer payloads.
+  - **Safety-first:** Every model proposal must pass `checkPatch()` and **100% deterministic sandbox replay**; any failure automatically rolls back to the verified deterministic patch.
+- **Human Approval Gate:** No patch ever mutates live traffic or drains the queue until an operator clicks **`Approve & drain`** (protected by revision conflict checking `409`).
+- **Durable SQLite Storage (`src/lib/database.ts`):** Transactional storage (`node:sqlite`, WAL mode) for workspaces, SHA-256-hashed credentials, pipelines, events, patches, leases, and audit packets.
 
-5. Deliver validated events with [`public/driftguard-relay.mjs`](./public/driftguard-relay.mjs) (Node.js `22.13+`; supports private destinations via outbound polling and sends `Idempotency-Key: <event.id>`):
+---
 
-```powershell
-$env:DRIFTGUARD_OUTBOX = Read-Host 'Outbox URL from Connection details'
-$env:DRIFTGUARD_CONSUMER_KEY = Read-Host 'Destination key'
-$env:DESTINATION_URL = Read-Host 'Receiving HTTP endpoint'
+## Plug In a Real Company Pipeline
+
+1. Open **`/app`** → click **`Create empty workspace`** → save your one-time recovery key.
+2. Name your source & destination and paste **one known-good JSON payload** to infer the contract.
+3. Open **Connection details** to copy your **Webhook URL**, **source (producer) key**, and **destination (consumer) key**. *(Key rotation invalidates the old key immediately.)*
+4. Point your sender at `POST /api/webhooks/<pipeline-id>` (`application/json`, max `64 KiB`, `Authorization: Bearer <source-key>`).
+5. Run [`public/driftguard-relay.mjs`](./public/driftguard-relay.mjs) near your destination (Node.js `22.13+`; outbound polling works behind private firewalls and sends `Idempotency-Key: <event.id>`):
+
+```sh
+DRIFTGUARD_OUTBOX="https://driftguard-kmnk.onrender.com/api/outbox/<pipeline-id>" \
+DRIFTGUARD_CONSUMER_KEY="<consumer-key>" \
+DESTINATION_URL="https://your-app.example/webhooks/orders" \
 node ./driftguard-relay.mjs
 ```
 
-Set `DESTINATION_TOKEN` if your receiver requires bearer auth. Remote endpoints must use HTTPS (loopback HTTP is allowed locally).
+---
 
-## Run Locally & Test
+## Tech Stack
+
+- **Frontend:** Next.js 16 (App Router, Turbopack), React 19, TypeScript, Tailwind CSS v4
+- **Design System:** Light-mode-only OKLCH palette (warm paper, near-black ink, vermilion registration mark, blue translucent acrylic, dark green verified ink) — **Bricolage Grotesque**, **Geist**, **Geist Mono**
+- **Motion & Character:** Custom folded-paper receipt ghost (`GhostMascot`), single-timeline 3-second opening catch, curved scroll-linked `<PaperHandoff />` connectors, Framer Motion (`useReducedMotion()` hydration-safe)
+- **Workbench UX:** `cmdk` command palette (`Ctrl+K` / `⌘K` — works even on empty workspaces), live SVG topology, schema diff, editable patch studio, dry-run proof table, downloadable JSON audit packets
+- **Backend & Storage:** Next.js Route Handlers (`runtime: "nodejs"`), built-in `node:sqlite` (Node `22.13+`), Groq / OpenAI optional patch review
+
+---
+
+## Run Locally & Verify
 
 Requires **Node.js `22.13+`**.
 
 ```sh
+git clone https://github.com/aviraL27/cosmicraft-kage.git
+cd cosmicraft-kage
 npm ci
+cp .env.example .env.local   # optional: add GROQ_API_KEY or OPENAI_API_KEY
 npm run dev
 ```
 
-Open [http://localhost:3000/app](http://localhost:3000/app). SQLite persists workspaces, hashed credentials, contracts, events, patches, and audit reports in `data/driftguard.sqlite` (override with `DRIFTGUARD_DB`).
+### Automated Test Suites (**27/27 Passing**)
 
-The deterministic repair engine runs with zero external credentials. For optional model-assisted refinement, set `OPENAI_API_KEY` (and optionally `OPENAI_MODEL`, default `gpt-4o-mini`) in `.env.local`. Only `{ schema, candidate, errors }` are sent—never raw customer payloads—and any failing proposal automatically rolls back to the deterministic patch.
-
-### Verify Build & Run All Tests
-
-Each test suite spins up an isolated temporary server and SQLite database, leaving `data/` and port `3000` untouched.
+Each suite spins up an isolated temporary server and SQLite DB (safe to run alongside a live dev/prod server):
 
 ```sh
 npm run typecheck
 npm run build
-node --test tests/workspace.mjs
-node --test tests/smoke.mjs
-node --test tests/edge-cases.mjs
+npm run test:all
 ```
 
-*(You can also run `npm run test:all` if configured in `package.json`.)*
+| Suite | Tests | Covers |
+|---|---|---|
+| [`tests/workspace.mjs`](./tests/workspace.mjs) | `1/1` | Empty workspaces, drift quarantine, SQLite restart persistence, relay ack, key rotation |
+| [`tests/smoke.mjs`](./tests/smoke.mjs) | `11/11` | Full narrated flow from workspace creation → valid/drifted webhooks → proof → approve → `ready` → real relay ack → `delivered` → audit export |
+| [`tests/edge-cases.mjs`](./tests/edge-cases.mjs) | `13/13` | Auth rejections (`401`), malformed/empty JSON (`400`), nested + type-shift drift, `camelCase` rename drift, multi-event verification, invalid patch rejection, stale revision (`409`), cross-workspace isolation (`404`), double-approve safety, key rotation, failing sink staying `ready`, SQLite persistence |
 
-## Deployment
+*(Individual scripts: `npm run test:workspace`, `npm run test:smoke`, `npm run test:edge`.)*
 
-Run one Node web service backed by a persistent volume (`npm ci --include=dev`, `npm run build`, `npm start`), with `DRIFTGUARD_DB` pointing to a writable SQLite path on the volume and HTTPS terminated at the host. See [`render.yaml`](./render.yaml) for the Blueprint configuration (**paid Starter service + 1 GB persistent disk**—review Render charges before provisioning).
+---
 
-## Contract & Scale
+## Deployment (Render)
 
-Nested object paths and primitive types are inferred from the owner's sample. Extra fields pass through, arrays are checked as arrays, and a `null` example requires `null` at that path. This build targets low-volume pipelines using transactional SQLite snapshots; high-volume deployments would need paginated event storage, retention policies, and per-user identity.
+Ready-to-deploy Blueprint included in [`render.yaml`](./render.yaml):
+- **Runtime:** Node `22.23.0` (`npm ci --include=dev && npm run build` / `npm start`)
+- **Database:** `DRIFTGUARD_DB=/var/data/driftguard.sqlite` (mounted persistent disk on Starter plan, or `/tmp/driftguard.sqlite` on free tier)
+- **Optional Env Vars:** `GROQ_API_KEY`, `GROQ_MODEL` (`llama-3.3-70b-versatile`), `OPENAI_API_KEY`, `OPENAI_MODEL` (`gpt-4o-mini`)
 
-## Project Docs
+*(Free-tier Render services sleep after 15 minutes of inactivity; upgrade to Starter + persistent disk or use an uptime monitor for zero cold starts during judging.)*
 
-- **[FLOW.md](./FLOW.md)** — Plain-English guide, analogy, Mermaid flowchart, company plug-in steps, Demo vs. Real Agent Mode, status dictionary, and 3-minute hackathon demo script
-- **[PRODUCT.md](./PRODUCT.md)** — Product principles, empty workspace rule, and status distinctions
-- **[DESIGN.md](./DESIGN.md)** — Bright paper sorting room visual identity, tokens, and motion rules
-- **[AGENT.md](./AGENT.md)** — Engineering context, architecture, and exact API contract
+---
+
+## Repository Structure
+
+```text
+src/
+  app/
+    api/[...path]/route.ts   # All REST endpoints (demo, simulate, webhooks, outbox, approvals, audit)
+    app/page.tsx             # /app operations console route
+    page.tsx                 # / 7-scene editorial landing route
+    globals.css              # Light-mode-only OKLCH design tokens & styles
+    layout.tsx               # Bricolage Grotesque, Geist & Geist Mono fonts
+  components/
+    landing.tsx              # 7-scene sorting room + paper handoffs + Launch live demo CTA
+    mascot.tsx               # Original folded-paper ghost (6 poses, gaze tracking, reduced motion)
+    objects.tsx              # 3s opening catch, incoming token, mismatch tray, repair bench, stamp, relay cutaway
+    workbench.tsx            # /app operations console, Simulate toolbar, cmdk palette, diff/proof studio
+    connect.tsx              # Workspace access (demo + empty + recovery), pipeline creation, connection keys
+    brand.tsx                # 32px folded-paper ghost mark & wordmark
+    use-reduced-motion.ts    # Hydration-safe reduced-motion hook
+  lib/
+    contract.ts              # Schema inference from sample JSON
+    schema.ts                # Deterministic JSON contract validator
+    transform.ts             # Safe declarative transform runner & validator
+    synthesizer.ts           # Deterministic patch synthesizer (snake_case, camelCase, nested, types)
+    model.ts                 # Optional Groq / OpenAI patch refinement with auto-rollback
+    store.ts                 # Incident lifecycle (ingest, diagnose, verify, approve)
+    database.ts              # SQLite persistence & SHA-256 credential hashing
+public/
+  driftguard-relay.mjs       # Lightweight outbound polling relay for private destinations
+tests/
+  workspace.mjs              # End-to-end persistence & isolation suite
+  smoke.mjs                  # 11-step narrated smoke suite
+  edge-cases.mjs             # 13-case failure & security suite
+```
+
+## Further Reading
+
+- **[FLOW.md](./FLOW.md)** — Plain-English guide, analogy, full Mermaid flowchart, Demo vs. Real Agent Mode, and 3-minute hackathon demo script
+- **[PRODUCT.md](./PRODUCT.md)** — Product principles, empty-workspace rule, and status semantics
+- **[DESIGN.md](./DESIGN.md)** — Bright paper sorting room identity, OKLCH tokens, materials, and motion rules
+- **[AGENT.md](./AGENT.md)** — Engineering context and exact API contract for AI coding agents

@@ -153,6 +153,38 @@ export async function POST(req: NextRequest, { params }: Context) {
       const w = newWorkspace();
       return session(req, w.key, w);
     }
+    if (path.join("/") === "demo/start") {
+      const w = newWorkspace();
+      const sample = {
+        order_id: "ord_1001",
+        customer_email: "maya@northwind.example",
+        amount_cents: 4900,
+        currency: "usd",
+      };
+      const pipe = create(
+        w.id,
+        "Checkout API",
+        "Fulfillment CRM",
+        infer(sample),
+      );
+      change(w.id, pipe.id, (p) => {
+        const first = ingest(p, {
+          order_id: "ord_1001",
+          customer_email: "maya@northwind.example",
+          amount_cents: 4900,
+          currency: "usd",
+        });
+        first.status = "delivered";
+        first.deliveredAt = Date.now();
+        ingest(p, {
+          order_id: "ord_1002",
+          customer_email: "arjun@brightlane.example",
+          amount_cents: 12500,
+          currency: "usd",
+        });
+      });
+      return session(req, w.key, { id: w.id, pipelineId: pipe.id });
+    }
     if (path.join("/") === "workspace/open") {
       const key = String(body.key || ""),
         owner = ownerOf(key);
@@ -183,6 +215,66 @@ export async function POST(req: NextRequest, { params }: Context) {
       (body.role === "producer" || body.role === "consumer")
     )
       return NextResponse.json({ key: rotate(owner, id, body.role) });
+    if (resource === "pipelines" && path.length === 3 && action === "simulate") {
+      const preset = String(body.preset || "rename");
+      const seq = Math.floor(1000 + Math.random() * 9000);
+      const result = change(owner, id, (p) => {
+        if (preset === "deliver") {
+          let count = 0;
+          const now = Date.now();
+          for (const e of p.events) {
+            if (e.status === "ready") {
+              e.status = "delivered";
+              e.deliveredAt ??= now;
+              count++;
+            }
+          }
+          return { delivered: count };
+        }
+        const payload =
+          preset === "healthy"
+            ? {
+                order_id: `ord_${seq}`,
+                customer_email: `buyer${seq}@northwind.example`,
+                amount_cents: 6400,
+                currency: "usd",
+              }
+            : preset === "camel"
+              ? {
+                  orderId: `ord_${seq}`,
+                  customerEmail: `camel${seq}@northwind.example`,
+                  amountCents: "7900",
+                  currency: "usd",
+                }
+              : preset === "nested"
+                ? {
+                    order_id: `ord_${seq}`,
+                    buyer: {
+                      contact: { email: `nested${seq}@northwind.example` },
+                    },
+                    amount_cents: "14900",
+                    currency: "usd",
+                  }
+                : {
+                    order_id: `ord_${seq}`,
+                    buyer_email: `renamed${seq}@northwind.example`,
+                    amount_cents: 4900,
+                    currency: "usd",
+                  };
+        const event = ingest(p, payload);
+        return { event, p };
+      });
+      if ("delivered" in result) {
+        return NextResponse.json({ ok: true, delivered: result.delivered });
+      }
+      if (result.event.status === "quarantined") await review(owner, result.p);
+      return NextResponse.json({
+        ok: true,
+        id: result.event.id,
+        status: result.event.status,
+        errors: result.event.errors,
+      });
+    }
     if (resource === "incidents" && path.length === 3) {
       const p = list(owner).find((p) => p.incident?.id === id);
       if (!p) return fail("Unknown open incident", 404);

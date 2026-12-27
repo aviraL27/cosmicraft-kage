@@ -1,20 +1,38 @@
 # DriftGuard
 
-DriftGuard monitors JSON webhooks for contract changes. Each workspace starts empty. Its owner supplies the source, destination and a known-good payload. Real requests populate the event stream, replay proofs and audit history.
+**Catch broken webhook changes before they break your customers.** When a source app silently renames a field or changes a value's type, DriftGuard holds the bad message aside, builds and proves a repair against every waiting event, waits for human approval, and delivers the fixed JSON with a downloadable audit trail.
 
-## Connect a pipeline
+> New here? Read the plain-English walkthrough, analogy, and 3-minute demo script in **[FLOW.md](./FLOW.md)**.
 
-1. Open `/app`, choose **Create workspace** and save the recovery key. **Open workspace** restores access from another browser.
-2. Name your source and destination. Paste one known-good JSON object from the source and choose **Create pipeline**. The server infers required field paths and types, discards the example and starts the queue at zero.
-3. Open **Connection details** and save the source and destination keys. Each key is displayed when issued. Replacing a key invalidates the previous key for that role.
-4. Configure your producer to POST JSON to the displayed webhook URL with `Content-Type: application/json` and `Authorization: Bearer <source key>`. Send an actual event. HTTP 202 confirms durable intake. The response gives the event ID, status and validation errors.
-5. Configure delivery using the relay below. Valid payloads enter the **ready** queue. **Delivered** means a consumer acknowledged the event. The supplied relay acknowledges only after the destination returns HTTP 2xx.
-6. If a field moves or changes type, inspect the quarantined event in **Schema diff**. Review **Transform** and **Replay**, then **Approve & drain**. Approval installs the verified patch and makes the repaired events available to the destination. The next matching event automatically uses the installed transform.
-7. Open **Audit log** to download the original inputs, patch, replay results, approving workspace ID and timestamp.
+## Try the Demo → Then Plug In Your Real Webhook
 
-### Send your first event from PowerShell
+1. **Try the isolated demo (`/`)** — Walk through the 7-scene paper sorting room story, flip between **Original / Patch / Result**, and tap **Approve example**. It never touches real workspace data.
+2. **Plug in your real webhook (`/app`)** — Create an empty workspace, paste **one known-good JSON sample**, grab your **producer** and **consumer** keys from **Connection details**, and send real HTTP events.
 
-Use a file containing an actual JSON object from your source. Paste your issued URL and source key when prompted.
+## How It Works
+
+```mermaid
+flowchart LR
+    S["Source App"] -->|"POST /api/webhooks/:id"| W{"Matches<br/>contract?"}
+    W -- "Yes" --> R["Ready"]
+    W -- "No" --> Q["Quarantined"]
+    Q --> V["Synthesize & Verify<br/>Patch (dry-run all)"]
+    V -->|"Approve & drain"| R
+    R -->|"claim (60s lease)"| REL["Relay / Consumer"]
+    REL -->|"HTTP 2xx → ack"| D["Delivered"]
+```
+
+- **Quarantined** — Failed the contract; held out of delivery.
+- **Verified** — Candidate patch passed dry-run validation on every pending event in the incident.
+- **Ready** — Valid (or patch-approved) and waiting in the outbox.
+- **Delivered** — Claimed by a consumer and explicitly acknowledged after HTTP `2xx`.
+
+## Connect a Pipeline (Quick Start)
+
+1. Open `/app`, choose **Create workspace**, and save the recovery key.
+2. Name your source and destination, paste one known-good JSON object, and click **Create pipeline**. The queue starts at zero.
+3. Open **Connection details** and save the **source (producer)** and **destination (consumer)** bearer keys. Rotating a key immediately invalidates the old one.
+4. Send a real event (`application/json`, max 64 KiB). HTTP `202` confirms durable intake with `{ id, status, errors }`:
 
 ```powershell
 $webhook = Read-Host 'Webhook URL from Connection details'
@@ -24,11 +42,7 @@ Invoke-RestMethod -Method Post -Uri $webhook -ContentType 'application/json' `
   -Headers @{ Authorization = "Bearer $sourceKey" } -Body (Get-Content -Raw -LiteralPath $eventFile)
 ```
 
-The source must support JSON and bearer authentication. For providers with their own signature scheme or fixed headers, use a producer adapter that verifies the provider signature and forwards the JSON with the pipeline key.
-
-### Deliver to your destination
-
-Download **driftguard-relay.mjs** from Connection details. Run it with Node.js 22.13+ on a machine that can reach both DriftGuard and your receiving HTTP endpoint. This also supports private destinations. On PowerShell:
+5. Deliver validated events with [`public/driftguard-relay.mjs`](./public/driftguard-relay.mjs) (Node.js `22.13+`; supports private destinations via outbound polling and sends `Idempotency-Key: <event.id>`):
 
 ```powershell
 $env:DRIFTGUARD_OUTBOX = Read-Host 'Outbox URL from Connection details'
@@ -37,36 +51,46 @@ $env:DESTINATION_URL = Read-Host 'Receiving HTTP endpoint'
 node ./driftguard-relay.mjs
 ```
 
-Set `DESTINATION_TOKEN` when your receiver expects bearer authentication. Keep the relay running for continuous delivery. Use HTTPS for remote endpoints. Loopback HTTP is supported for local development.
+Set `DESTINATION_TOKEN` if your receiver requires bearer auth. Remote endpoints must use HTTPS (loopback HTTP is allowed locally).
 
-For a custom consumer, POST `{}` to `<outbox URL>/claim` with the destination key as a Bearer token. An empty queue returns `{"event":null}`. A claim contains an event ID, payload and lease receipt. After processing succeeds, POST the ID and receipt to `<outbox URL>/ack`. Unacknowledged claims become eligible for retry after 60 seconds. Delivery is at least once. The relay sends an `Idempotency-Key` containing the stable event ID so receivers can deduplicate retries.
+## Run Locally & Test
 
-## Run locally
+Requires **Node.js `22.13+`**.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open [the console](http://localhost:3000/app). SQLite stores workspaces, hashed credentials, contracts, inputs, queued deliveries, approved patches and audit reports in `data/driftguard.sqlite`. For model-assisted review, set `OPENAI_API_KEY` in `.env.local`. The deterministic engine runs without credentials. Model review receives schema definitions, candidate operations and verification errors.
+Open [http://localhost:3000/app](http://localhost:3000/app). SQLite persists workspaces, hashed credentials, contracts, events, patches, and audit reports in `data/driftguard.sqlite` (override with `DRIFTGUARD_DB`).
+
+The deterministic repair engine runs with zero external credentials. For optional model-assisted refinement, set `OPENAI_API_KEY` (and optionally `OPENAI_MODEL`, default `gpt-4o-mini`) in `.env.local`. Only `{ schema, candidate, errors }` are sent—never raw customer payloads—and any failing proposal automatically rolls back to the deterministic patch.
+
+### Verify Build & Run All Tests
+
+Each test suite spins up an isolated temporary server and SQLite database, leaving `data/` and port `3000` untouched.
 
 ```sh
-npm run build
 npm run typecheck
+npm run build
 node --test tests/workspace.mjs
+node --test tests/smoke.mjs
+node --test tests/edge-cases.mjs
 ```
 
-The integration test starts an isolated temporary server and destination. It checks ownership, role separation, nested drift, approval, persistence across restart, real relay delivery, installed transforms and key replacement.
+*(You can also run `npm run test:all` if configured in `package.json`.)*
 
 ## Deployment
 
-Run one Node web service backed by a persistent volume. Install dependencies with `npm ci --include=dev`, build with `npm run build` and serve with `npm start`. Set `DRIFTGUARD_DB` to a writable SQLite path on the volume. Terminate HTTPS at the host.
+Run one Node web service backed by a persistent volume (`npm ci --include=dev`, `npm run build`, `npm start`), with `DRIFTGUARD_DB` pointing to a writable SQLite path on the volume and HTTPS terminated at the host. See [`render.yaml`](./render.yaml) for the Blueprint configuration (**paid Starter service + 1 GB persistent disk**—review Render charges before provisioning).
 
-The [Render blueprint](render.yaml) declares a **paid Starter service and a 1 GB persistent disk**. Review the charges in Render before provisioning. Share the deployed `/app` URL. Each user creates their own workspace and configures their source and consumer. Back up the volume and protect access to it, since it contains webhook payloads. [Render persistent disks](https://render.com/docs/disks)
+## Contract & Scale
 
-## Contract and scale
+Nested object paths and primitive types are inferred from the owner's sample. Extra fields pass through, arrays are checked as arrays, and a `null` example requires `null` at that path. This build targets low-volume pipelines using transactional SQLite snapshots; high-volume deployments would need paginated event storage, retention policies, and per-user identity.
 
-Nested object paths and primitive types are inferred from the owner's sample. Extra fields pass through. Arrays are checked as arrays, with their elements retained. A null example requires null at that path. Repairs copy or coerce values into canonical fields. Uncertain or unsuccessful repairs stay queued for review.
+## Project Docs
 
-This implementation targets low-volume pipelines. It stores each pipeline as a transactional SQLite snapshot and loads its event history for inspection. A high-volume deployment needs paginated event storage, retention and quotas. One recovery key identifies a workspace, so approval history identifies the workspace rather than an individual team member.
-
+- **[FLOW.md](./FLOW.md)** — Plain-English guide, analogy, Mermaid flowchart, company plug-in steps, Demo vs. Real Agent Mode, status dictionary, and 3-minute hackathon demo script
+- **[PRODUCT.md](./PRODUCT.md)** — Product principles, empty workspace rule, and status distinctions
+- **[DESIGN.md](./DESIGN.md)** — Bright paper sorting room visual identity, tokens, and motion rules
+- **[AGENT.md](./AGENT.md)** — Engineering context, architecture, and exact API contract

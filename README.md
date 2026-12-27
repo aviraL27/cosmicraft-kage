@@ -10,6 +10,18 @@ When an upstream API renames `customer_email` to `buyer.contact.email`, switches
 
 ---
 
+## Preview & Videos
+
+![DriftGuard 3-second opening catch preview](./docs/media/opening-preview.gif)
+
+**Full Videos:** [Desktop Opening Catch (MP4)](./docs/media/opening-desktop.mp4) &nbsp;|&nbsp; [Mobile Opening Catch (MP4)](./docs/media/opening-phone.mp4)
+
+| Opening Frame | Mismatch & Buckle Catch | Settled Quarantine Tray | Mobile View |
+| :---: | :---: | :---: | :---: |
+| ![Opening frame](./docs/media/hero-desktop-start.png) | ![Field mismatch and paper buckle](./docs/media/hero-desktop-catch.png) | ![Settled in blue acrylic tray](./docs/media/hero-desktop-settled.png) | ![Mobile hero view](./docs/media/hero-mobile.png) |
+
+---
+
 ## Try It in 30 Seconds (For Judges & Reviewers)
 
 1. **Open [driftguard-kmnk.onrender.com](https://driftguard-kmnk.onrender.com)** — Watch the 3-second opening catch: the folded-paper ghost spots the mismatch, the receipt buckles, and the blue acrylic quarantine tray catches it. Scroll through the 7-scene sorting room story (`Original / Patch / Result`, tactile approval stamp).

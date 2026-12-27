@@ -1,20 +1,38 @@
 import type { PipelineSnapshot } from "./store";
 import { diagnose } from "./store";
 import { checkPatch } from "./transform";
+export function llmConfigured() {
+  return Boolean(process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY);
+}
+
 export async function refine(p: PipelineSnapshot) {
   const incident = p.incident;
-  if (!process.env.OPENAI_API_KEY || !incident) return;
+  const useGroq = Boolean(process.env.GROQ_API_KEY);
+  const apiKey = useGroq
+    ? process.env.GROQ_API_KEY
+    : process.env.OPENAI_API_KEY;
+  if (!apiKey || !incident) return;
+  const endpoint =
+    process.env.LLM_BASE_URL ||
+    (useGroq
+      ? "https://api.groq.com/openai/v1/chat/completions"
+      : "https://api.openai.com/v1/chat/completions");
+  const model =
+    process.env.LLM_MODEL ||
+    (useGroq
+      ? process.env.GROQ_MODEL || "llama-3.3-70b-versatile"
+      : process.env.OPENAI_MODEL || "gpt-4o-mini");
   const revision = incident.revision;
   try {
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    const response = await fetch(endpoint, {
       method: "POST",
       signal: AbortSignal.timeout(4500),
       headers: {
-        Authorization: "Bearer " + process.env.OPENAI_API_KEY,
+        Authorization: "Bearer " + apiKey,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: process.env.OPENAI_MODEL || "gpt-4o-mini",
+        model,
         response_format: { type: "json_object" },
         messages: [
           {
@@ -43,7 +61,7 @@ export async function refine(p: PipelineSnapshot) {
     )
       return;
     const fallback = incident.patch;
-    diagnose(p, patch, "Model proposal");
+    diagnose(p, patch, useGroq ? "Groq proposal" : "Model proposal");
     if (incident.proof.some((r) => r.errors.length)) diagnose(p, fallback);
   } catch {
     /* The locally verified candidate remains available offline. */

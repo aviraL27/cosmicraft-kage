@@ -12,7 +12,7 @@ import {
 import { approve, diagnose, ingest, type PipelineSnapshot } from "@/lib/store";
 import { object } from "@/lib/schema";
 import { infer } from "@/lib/contract";
-import { refine } from "@/lib/model";
+import { llmConfigured, refine } from "@/lib/model";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,7 +60,7 @@ async function bodyOf(req: Request) {
   return data;
 }
 async function review(owner: string, p: PipelineSnapshot) {
-  if (!process.env.OPENAI_API_KEY || !p.incident) return;
+  if (!llmConfigured() || !p.incident) return;
   const { id, revision } = p.incident;
   await refine(p);
   if (p.incident.revision === revision) return;

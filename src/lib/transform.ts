@@ -1,4 +1,5 @@
 import { object, validate, type Payload, type Schema } from "./schema";
+import { assign, at, targetPath } from "./contract";
 export type Op = {
   to: string;
   from: string[];
@@ -37,7 +38,8 @@ export function apply(input: Payload, patch: Op[], schema: Schema) {
       value =
         object(value) && Object.hasOwn(value, key) ? value[key] : undefined;
     if (op.kind === "default") {
-      if (!Object.hasOwn(out, op.to)) out[op.to] = schema[op.to].default;
+      if (at(out, targetPath(op.to)) === undefined)
+        assign(out, targetPath(op.to), schema[op.to].default);
       continue;
     }
     if (
@@ -51,7 +53,7 @@ export function apply(input: Payload, patch: Op[], schema: Schema) {
       value = String(value) === "true";
     if (op.kind === "lowercase" && typeof value === "string")
       value = value.toLowerCase();
-    if (value !== undefined) out[op.to] = value;
+    if (value !== undefined) assign(out, targetPath(op.to), value);
   }
   return out;
 }

@@ -1,35 +1,28 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { Command } from "cmdk";
-import { Zap, Activity, Check, RotateCcw, Download } from "lucide-react";
+import { Activity, Check, Download } from "lucide-react";
 import type { PipelineSnapshot } from "@/lib/store";
 import { Brand } from "./brand";
-export async function request(path: string, body?: unknown) {
-  const response = await fetch(
-    "/api/" + path,
-    body === undefined
-      ? { cache: "no-store" }
-      : {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        },
-  );
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Request failed");
-  return data;
-}
-const options = {
-  rename: "Renamed field",
-  nest: "Nested object move",
-  type_shift: "Type coercion",
-  combo: "Enum / format shift",
-};
+import { request } from "./request";
+import {
+  WorkspaceAccess,
+  PipelineForm,
+  Connection,
+  type Credentials,
+} from "./connect";
 const json = (v: unknown) => JSON.stringify(v, null, 2);
 export function Workbench() {
   const [all, setAll] = useState<PipelineSnapshot[]>([]),
-    [id, setId] = useState("stripe"),
-    [preset, setPreset] = useState("rename");
+    [id, setId] = useState("");
+  const [access, setAccess] = useState<"loading" | "open" | "closed">(
+      "loading",
+    ),
+    [creating, setCreating] = useState(false),
+    [connected, setConnected] = useState(false),
+    [credentials, setCredentials] = useState<Credentials | null>(null),
+    [recovery, setRecovery] = useState("");
+  const [loaded, setLoaded] = useState(false);
   const [editRevision, setEditRevision] = useState(0);
   const [tab, setTab] = useState("Schema diff"),
     [selected, setSelected] = useState(""),
@@ -38,17 +31,23 @@ export function Workbench() {
     [audit, setAudit] = useState(false),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
-  const refresh = useCallback(
-    async () => setAll(await request("pipelines")),
-    [],
-  );
+  const refresh = useCallback(async () => {
+    setAll(await request("pipelines"));
+    setLoaded(true);
+  }, []);
   useEffect(() => {
+    if (access !== "open") return;
     const load = () => refresh().catch((e) => setMessage(e.message));
     void load();
     const timer = setInterval(load, 1800);
     return () => clearInterval(timer);
-  }, [refresh]);
-  const p = all.find((v) => v.id === id),
+  }, [refresh, access]);
+  useEffect(() => {
+    request("workspace")
+      .then((w) => setAccess(w.id ? "open" : "closed"))
+      .catch((e) => setMessage(e.message));
+  }, []);
+  const p = all.find((v) => v.id === id) ?? all[0],
     inc = p?.incident,
     event = p?.events.find((e) => e.id === selected) ?? p?.events[0],
     proof = inc?.proof.find((r) => r.id === event?.id);
@@ -61,9 +60,6 @@ export function Workbench() {
     setPalette(false);
     setMessage("");
     try {
-      if (kind === "inject")
-        await request("pipelines/" + p.id + "/inject", { preset });
-      if (kind === "reset") await request("pipelines/" + p.id + "/reset", {});
       if (kind === "verify" && inc)
         await request("incidents/" + inc.id + "/diagnose", {
           patch: JSON.parse(draft ?? json(inc.patch)),
@@ -73,7 +69,7 @@ export function Workbench() {
         await request("incidents/" + inc.id + "/approve", {
           revision: inc.revision,
         });
-        setMessage(passes + " events replayed and delivered.");
+        setMessage(passes + " repaired events ready for delivery.");
       }
       setDraft(null);
       await refresh();
@@ -105,7 +101,7 @@ export function Workbench() {
         /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName)
       )
         return;
-      if (e.key.toLowerCase() === "i") void action("inject");
+
       if (e.key.toLowerCase() === "a" && verified) void action("approve");
     }
     window.addEventListener("keydown", keys);
@@ -116,20 +112,72 @@ export function Workbench() {
       <header>
         <Brand />
         <span className="mono">OPERATIONS CONSOLE</span>
-        <button onClick={() => setPalette(true)}>
-          Commands <kbd>⌘ K</kbd>
-        </button>
+        {access === "open" && (
+          <div>
+            <button onClick={() => setPalette(true)}>
+              Commands <kbd>Ctrl K</kbd>
+            </button>{" "}
+            <button
+              onClick={async () => {
+                try {
+                  await request("workspace/close", {});
+                  window.location.reload();
+                } catch (e) {
+                  setMessage((e as Error).message);
+                }
+              }}
+            >
+              Close workspace
+            </button>
+          </div>
+        )}
       </header>
-      {!p ? (
-        <p role="status">{message || "Connecting to event stream…"}</p>
+      {access === "closed" ? (
+        <WorkspaceAccess
+          onOpen={(key) => {
+            setRecovery(key || "");
+            setAccess("open");
+          }}
+        />
+      ) : access === "loading" ? (
+        <p role="status">{message || "Opening workspace..."}</p>
+      ) : recovery ? (
+        <section className="setup">
+          <h2>Save your workspace key</h2>
+          <p>
+            This key opens your pipelines on another browser. Store it in your
+            password manager.
+          </p>
+          <input
+            aria-label="Workspace recovery key"
+            readOnly
+            value={recovery}
+            onFocus={(e) => e.target.select()}
+          />
+          <button onClick={() => setRecovery("")}>I saved my key</button>
+        </section>
+      ) : !loaded ? (
+        <p role="status">{message || "Loading pipelines..."}</p>
+      ) : !p || creating ? (
+        <PipelineForm
+          onCancel={p ? () => setCreating(false) : undefined}
+          onCreate={async (c) => {
+            setCredentials(c);
+            setId(c.id);
+            setConnected(true);
+            setCreating(false);
+            await refresh();
+          }}
+        />
       ) : (
         <>
           <div className="toolrow">
             <select
               aria-label="Pipeline"
-              value={id}
+              value={p.id}
               onChange={(e) => {
                 setId(e.target.value);
+                setConnected(false);
                 setSelected("");
                 setDraft(null);
                 setMessage("");
@@ -145,32 +193,21 @@ export function Workbench() {
               ● {inc ? "Drift detected" : "Healthy"}
             </span>
             <span className="spacer" />
-            <select
-              aria-label="Drift preset"
-              value={preset}
-              onChange={(e) => setPreset(e.target.value)}
-            >
-              {Object.entries(options).map(([v, label]) => (
-                <option key={v} value={v}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() => action("inject")}
-            >
-              <Zap size={15} /> Inject drift
+            <button disabled={busy} onClick={() => setConnected(!connected)}>
+              {connected ? "Hide connection" : "Connection details"}
             </button>
-            <button
-              aria-label="Reset pipeline"
-              disabled={busy}
-              onClick={() => action("reset")}
-            >
-              <RotateCcw size={16} />
+            <button className="primary" onClick={() => setCreating(true)}>
+              New pipeline
             </button>
           </div>
+          {connected && (
+            <Connection
+              key={p.id}
+              id={p.id}
+              credentials={credentials}
+              setCredentials={setCredentials}
+            />
+          )}
           <div className="metrics">
             {Object.entries({
               "Events / min": p.events.filter((e) => Date.now() - e.at < 60000)
@@ -218,23 +255,25 @@ export function Workbench() {
                   fill="var(--accent-signal)"
                 />
               ))}
-              <circle
-                className="moving"
-                r="3"
-                fill={inc ? "var(--accent-drift)" : "var(--accent-signal)"}
-              >
-                <animateMotion
-                  dur="3s"
-                  repeatCount="indefinite"
-                  path={
-                    inc
-                      ? "M70 36H320l55 44h110"
-                      : event?.status === "replayed"
-                        ? "M375 80h110l55-44h190"
-                        : "M70 36H730"
-                  }
-                />
-              </circle>
+              {event && Date.now() - event.at < 5000 && (
+                <circle
+                  className="moving"
+                  r="3"
+                  fill={inc ? "var(--accent-drift)" : "var(--accent-signal)"}
+                >
+                  <animateMotion
+                    dur="3s"
+                    repeatCount="indefinite"
+                    path={
+                      inc
+                        ? "M70 36H320l55 44h110"
+                        : event?.repaired
+                          ? "M375 80h110l55-44h190"
+                          : "M70 36H730"
+                    }
+                  />
+                </circle>
+              )}
               <g fill="var(--text-secondary)" textAnchor="middle" fontSize="14">
                 <text x="70" y="22">
                   {p.source}
@@ -255,6 +294,7 @@ export function Workbench() {
             <section>
               <h2>Event stream</h2>
               <div className="stream">
+                {!p.events.length && <p>Waiting for your first webhook.</p>}
                 {p.events.map((e) => (
                   <button
                     key={e.id}
@@ -264,6 +304,7 @@ export function Workbench() {
                     <span
                       className={e.status === "quarantined" ? "amber" : "green"}
                     >
+                      {e.repaired ? "repaired / " : ""}
                       {e.status}
                     </span>
                     <small>
@@ -400,7 +441,7 @@ export function Workbench() {
         </>
       )}
       <Command.Dialog
-        open={palette}
+        open={access === "open" && !!p && palette}
         onOpenChange={setPalette}
         label="Console commands"
         title="Console commands"
@@ -408,9 +449,6 @@ export function Workbench() {
         <Command.Input placeholder="Search commands…" autoFocus />
         <Command.List>
           <Command.Empty>No commands found</Command.Empty>
-          <Command.Item onSelect={() => action("inject")}>
-            Inject selected drift
-          </Command.Item>
           <Command.Item disabled={!verified} onSelect={() => action("approve")}>
             Approve verified repair
           </Command.Item>

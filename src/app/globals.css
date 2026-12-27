@@ -593,3 +593,42 @@ textarea {
 .console .candidate {
   border-left: 2px solid var(--accent-signal);
 }
+.setup {
+  max-width: 700px;
+  margin: 2rem auto;
+  padding: 1.5rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+}
+.setup h1,
+.setup h2 {
+  font-size: var(--heading);
+}
+.setup input,
+.setup textarea {
+  display: block;
+  width: 100%;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  padding: 0.7rem;
+  color: var(--text-primary);
+  margin: 0.25rem 0 0.8rem;
+}
+.setup label {
+  display: block;
+  margin-top: 1rem;
+}
+.setup p,
+.setup h3 {
+  margin: 0.8rem 0;
+}
+.setup form,
+.connection > div {
+  margin: 1.5rem 0;
+}
+.connection code {
+  overflow-wrap: anywhere;
+}
+.connection h3 {
+  margin-top: 1.5rem;
+}

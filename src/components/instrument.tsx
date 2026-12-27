@@ -31,7 +31,7 @@ export function Instrument() {
     >
       <div className="instrument-head">
         <span>
-          <i /> Live telemetry
+          <i /> Pipeline schematic
         </span>
         <span>FIG. 01 / SIGNAL ROUTER</span>
       </div>

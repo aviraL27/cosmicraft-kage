@@ -358,14 +358,14 @@ export function HeroReaderScene({
             strokeWidth="1.8"
             strokeLinejoin="round"
           />
-          {/* Micro label on reader housing */}
+          {/* Micro label on reader housing (clears bottom-left rivet at 152,294) */}
           <text
-            x="152"
-            y="294"
+            x="166"
+            y="297"
             fill="oklch(96% 0.008 85)"
-            fontSize="9.5"
+            fontSize="8.8"
             fontFamily="var(--font-mono, monospace)"
-            letterSpacing="0.14em"
+            letterSpacing="0.11em"
           >
             CONTRACT GATE
           </text>
@@ -383,7 +383,19 @@ export function HeroReaderScene({
         <motion.g style={{x:trayX}} stroke="var(--catch-blue)" strokeWidth="2" strokeLinejoin="round">
           <path d="M300 344l227 32v18l-227-32z" fill="var(--catch-lip)"/>
           <path d="M527 376l53-49v18l-53 49z" fill="var(--catch-glass)"/>
-          <text x="324" y="357" transform="rotate(8 324 357)" fill="var(--catch-blue)" stroke="none" fontFamily="var(--font-mono)" fontWeight="700" fontSize="13">QUARANTINE</text>
+          <text
+            x="338"
+            y="363"
+            transform="rotate(8 338 363)"
+            fill="var(--catch-blue)"
+            stroke="none"
+            fontFamily="var(--font-mono)"
+            fontWeight="700"
+            fontSize="10.5"
+            letterSpacing="0.1em"
+          >
+            QUARANTINE
+          </text>
         </motion.g>
       </svg>
       <motion.div className="catch-ghost" style={{rotate:headTilt}}><GhostMascot pose="hero" interactive={false} lookAt={gaze} label="DriftGuard watching the paper gate"/></motion.div>

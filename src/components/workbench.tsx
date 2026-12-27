@@ -1,9 +1,24 @@
 "use client";
+
 import { useCallback, useEffect, useState } from "react";
 import { Command } from "cmdk";
-import { Activity, Check, Download } from "lucide-react";
+import {
+  Activity,
+  Check,
+  CheckCheck,
+  Clock,
+  Command as CommandIcon,
+  Download,
+  FileWarning,
+  KeyRound,
+  LogOut,
+  Plus,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
 import type { PipelineSnapshot } from "@/lib/store";
 import { Brand } from "./brand";
+import { GhostMascot } from "./mascot";
 import { request } from "./request";
 import {
   WorkspaceAccess,
@@ -11,30 +26,68 @@ import {
   Connection,
   type Credentials,
 } from "./connect";
+
 const json = (v: unknown) => JSON.stringify(v, null, 2);
+
+type EventStatus = "quarantined" | "ready" | "delivered";
+
+function StatusBadge({
+  status,
+  repaired,
+}: {
+  status: EventStatus;
+  repaired?: boolean;
+}) {
+  if (status === "quarantined") {
+    return (
+      <span className="status-pill quarantined">
+        <ShieldAlert size={11} aria-hidden="true" />
+        Quarantined
+      </span>
+    );
+  }
+  if (status === "delivered") {
+    return (
+      <span className="status-pill delivered">
+        <CheckCheck size={11} aria-hidden="true" />
+        Delivered
+      </span>
+    );
+  }
+  return (
+    <span className="status-pill ready">
+      <Clock size={11} aria-hidden="true" />
+      {repaired ? "Repaired · Ready" : "Ready"}
+    </span>
+  );
+}
+
 export function Workbench() {
-  const [all, setAll] = useState<PipelineSnapshot[]>([]),
-    [id, setId] = useState("");
+  const [all, setAll] = useState<PipelineSnapshot[]>([]);
+  const [id, setId] = useState("");
   const [access, setAccess] = useState<"loading" | "open" | "closed">(
-      "loading",
-    ),
-    [creating, setCreating] = useState(false),
-    [connected, setConnected] = useState(false),
-    [credentials, setCredentials] = useState<Credentials | null>(null),
-    [recovery, setRecovery] = useState("");
+    "loading",
+  );
+  const [creating, setCreating] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [credentials, setCredentials] = useState<Credentials | null>(null);
+  const [recovery, setRecovery] = useState("");
+  const [copiedRecovery, setCopiedRecovery] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [editRevision, setEditRevision] = useState(0);
-  const [tab, setTab] = useState("Schema diff"),
-    [selected, setSelected] = useState(""),
-    [draft, setDraft] = useState<string | null>(null);
-  const [palette, setPalette] = useState(false),
-    [audit, setAudit] = useState(false),
-    [busy, setBusy] = useState(false),
-    [message, setMessage] = useState("");
+  const [tab, setTab] = useState("Schema diff");
+  const [selected, setSelected] = useState("");
+  const [draft, setDraft] = useState<string | null>(null);
+  const [palette, setPalette] = useState(false);
+  const [audit, setAudit] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
   const refresh = useCallback(async () => {
     setAll(await request("pipelines"));
     setLoaded(true);
   }, []);
+
   useEffect(() => {
     if (access !== "open") return;
     const load = () => refresh().catch((e) => setMessage(e.message));
@@ -42,34 +95,48 @@ export function Workbench() {
     const timer = setInterval(load, 1800);
     return () => clearInterval(timer);
   }, [refresh, access]);
+
   useEffect(() => {
     request("workspace")
       .then((w) => setAccess(w.id ? "open" : "closed"))
       .catch((e) => setMessage(e.message));
   }, []);
-  const p = all.find((v) => v.id === id) ?? all[0],
-    inc = p?.incident,
-    event = p?.events.find((e) => e.id === selected) ?? p?.events[0],
-    proof = inc?.proof.find((r) => r.id === event?.id);
+
+  const p = all.find((v) => v.id === id) ?? all[0];
+  const inc = p?.incident;
+  const event = p?.events.find((e) => e.id === selected) ?? p?.events[0];
+  const proof = inc?.proof.find((r) => r.id === event?.id);
   const passes = inc?.proof.filter((r) => !r.errors.length).length ?? 0;
   const verified =
     !!inc && passes === inc.proof.length && passes > 0 && draft === null;
+
+  const readyCount = p?.events.filter((e) => e.status === "ready").length ?? 0;
+  const deliveredCount =
+    p?.events.filter((e) => e.status === "delivered").length ?? 0;
+  const quarantinedCount = inc?.proof.length ?? 0;
+
   async function action(kind: string) {
     if (!p || busy) return;
     setBusy(true);
     setPalette(false);
     setMessage("");
     try {
-      if (kind === "verify" && inc)
+      if (kind === "verify" && inc) {
         await request("incidents/" + inc.id + "/diagnose", {
           patch: JSON.parse(draft ?? json(inc.patch)),
           revision: draft === null ? inc.revision : editRevision,
         });
+      }
       if (kind === "approve" && verified) {
         await request("incidents/" + inc.id + "/approve", {
           revision: inc.revision,
         });
-        setMessage(passes + " repaired events ready for delivery.");
+        setMessage(
+          passes +
+            " verified event" +
+            (passes === 1 ? "" : "s") +
+            " moved to Ready for delivery.",
+        );
       }
       setDraft(null);
       await refresh();
@@ -79,6 +146,7 @@ export function Workbench() {
       setBusy(false);
     }
   }
+
   useEffect(() => {
     function keys(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -107,17 +175,78 @@ export function Workbench() {
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
   });
+
+  async function copyRecovery() {
+    if (!recovery) return;
+    try {
+      await navigator.clipboard.writeText(recovery);
+      setCopiedRecovery(true);
+      window.setTimeout(() => setCopiedRecovery(false), 1800);
+    } catch {
+      setCopiedRecovery(false);
+    }
+  }
+
+  const metricItems = p
+    ? [
+        {
+          label: "Events / min",
+          value: p.events.filter((e) => Date.now() - e.at < 60000).length,
+          tone: "text-[var(--ink)]",
+        },
+        {
+          label: "Quarantined",
+          value: quarantinedCount,
+          tone:
+            quarantinedCount > 0
+              ? "text-[var(--acrylic-edge)]"
+              : "text-[var(--ink)]",
+        },
+        {
+          label: "Healed total",
+          value: p.audits.reduce((n, a) => n + a.proof.length, 0),
+          tone: "text-[var(--verified)]",
+        },
+        {
+          label: "Avg recovery",
+          value: p.audits.length
+            ? Math.round(
+                p.audits.reduce((n, a) => n + a.approved - a.opened, 0) /
+                  p.audits.length /
+                  1000,
+              ) + "s"
+            : "—",
+          tone: "text-[var(--ink)]",
+        },
+      ]
+    : [];
+
   return (
-    <main className="console">
-      <header>
-        <Brand />
-        <span className="mono">OPERATIONS CONSOLE</span>
+    <main className="console min-h-screen bg-[var(--bg-paper)] pb-12 text-[var(--ink)]">
+      <header className="mb-2 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] py-3">
+        <div className="flex items-center gap-3">
+          <Brand size={28} />
+          <span className="hidden border-l border-[var(--rule)] pl-3 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--ink-muted)] sm:inline-block">
+            Operations Console
+          </span>
+        </div>
+
         {access === "open" && (
-          <div>
-            <button onClick={() => setPalette(true)}>
-              Commands <kbd>Ctrl K</kbd>
-            </button>{" "}
+          <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
+              onClick={() => setPalette(true)}
+              className="px-3 py-1.5 text-xs"
+            >
+              <CommandIcon size={13} />
+              <span>Commands</span>
+              <kbd className="rounded border border-[var(--rule)] bg-[var(--bg-paper-alt)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ink-secondary)]">
+                Ctrl K
+              </kbd>
+            </button>
+            <button
+              type="button"
+              className="px-3 py-1.5 text-xs"
               onClick={async () => {
                 try {
                   await request("workspace/close", {});
@@ -127,11 +256,13 @@ export function Workbench() {
                 }
               }}
             >
-              Close workspace
+              <LogOut size={13} />
+              <span>Close workspace</span>
             </button>
           </div>
         )}
       </header>
+
       {access === "closed" ? (
         <WorkspaceAccess
           onOpen={(key) => {
@@ -140,24 +271,68 @@ export function Workbench() {
           }}
         />
       ) : access === "loading" ? (
-        <p role="status">{message || "Opening workspace..."}</p>
+        <section className="setup" role="status">
+          <div className="flex items-center gap-3">
+            <GhostMascot pose="compact" size={32} label="" />
+            <p className="m-0 font-mono text-sm text-[var(--ink-secondary)]">
+              {message || "Opening workspace..."}
+            </p>
+          </div>
+        </section>
       ) : recovery ? (
-        <section className="setup">
-          <h2>Save your workspace key</h2>
-          <p>
+        <section className="setup" aria-labelledby="save-key-heading">
+          <span className="eyebrow">
+            <KeyRound size={13} />
+            One-Time Recovery Key
+          </span>
+          <h2
+            id="save-key-heading"
+            className="mt-2 font-[family-name:var(--font-display)] text-2xl font-bold text-[var(--ink)]"
+          >
+            Save your workspace key
+          </h2>
+          <p className="mt-2 text-sm text-[var(--ink-secondary)]">
             This key opens your pipelines on another browser. Store it in your
-            password manager.
+            password manager before continuing.
           </p>
-          <input
-            aria-label="Workspace recovery key"
-            readOnly
-            value={recovery}
-            onFocus={(e) => e.target.select()}
-          />
-          <button onClick={() => setRecovery("")}>I saved my key</button>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <input
+              aria-label="Workspace recovery key"
+              readOnly
+              value={recovery}
+              onFocus={(e) => e.target.select()}
+              className="m-0 min-w-0 flex-1 bg-[var(--bg-code)] px-3 py-2 font-mono text-xs text-[var(--ink)]"
+            />
+            <button type="button" onClick={copyRecovery}>
+              {copiedRecovery ? (
+                <>
+                  <Check size={14} className="text-[var(--verified)]" />
+                  Copied
+                </>
+              ) : (
+                "Copy key"
+              )}
+            </button>
+          </div>
+          <div className="mt-5">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => setRecovery("")}
+            >
+              I saved my key
+            </button>
+          </div>
         </section>
       ) : !loaded ? (
-        <p role="status">{message || "Loading pipelines..."}</p>
+        <section className="setup" role="status">
+          <div className="flex items-center gap-3">
+            <GhostMascot pose="compact" size={32} label="" />
+            <p className="m-0 font-mono text-sm text-[var(--ink-secondary)]">
+              {message || "Loading pipelines..."}
+            </p>
+          </div>
+        </section>
       ) : !p || creating ? (
         <PipelineForm
           onCancel={p ? () => setCreating(false) : undefined}
@@ -171,7 +346,8 @@ export function Workbench() {
         />
       ) : (
         <>
-          <div className="toolrow">
+          {/* Pipeline Selector & Toolbar */}
+          <div className="toolrow flex flex-wrap items-center gap-2.5 py-4">
             <select
               aria-label="Pipeline"
               value={p.id}
@@ -182,6 +358,7 @@ export function Workbench() {
                 setDraft(null);
                 setMessage("");
               }}
+              className="min-w-[200px] bg-[var(--bg-card)] font-mono text-xs text-[var(--ink)]"
             >
               {all.map((v) => (
                 <option value={v.id} key={v.id}>
@@ -189,17 +366,49 @@ export function Workbench() {
                 </option>
               ))}
             </select>
-            <span className={inc ? "amber" : "green"}>
-              ● {inc ? "Drift detected" : "Healthy"}
-            </span>
+
+            {inc ? (
+              <span className="status-pill drift">
+                <FileWarning size={12} aria-hidden="true" />
+                Drift detected
+              </span>
+            ) : (
+              <span className="status-pill verified">
+                <ShieldCheck size={12} aria-hidden="true" />
+                Healthy
+              </span>
+            )}
+
+            <div className="hidden items-center gap-2 pl-1 md:flex">
+              <GhostMascot pose="compact" size={26} label="" />
+              <span className="font-mono text-[11px] text-[var(--ink-muted)]">
+                {inc
+                  ? `${quarantinedCount} event${quarantinedCount === 1 ? "" : "s"} in quarantine tray`
+                  : "Watching canonical contract"}
+              </span>
+            </div>
+
             <span className="spacer" />
-            <button disabled={busy} onClick={() => setConnected(!connected)}>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConnected(!connected)}
+              className="text-xs"
+            >
+              <KeyRound size={13} />
               {connected ? "Hide connection" : "Connection details"}
             </button>
-            <button className="primary" onClick={() => setCreating(true)}>
+            <button
+              type="button"
+              className="primary text-xs"
+              onClick={() => setCreating(true)}
+            >
+              <Plus size={14} />
               New pipeline
             </button>
           </div>
+
           {connected && (
             <Connection
               key={p.id}
@@ -208,117 +417,226 @@ export function Workbench() {
               setCredentials={setCredentials}
             />
           )}
-          <div className="metrics">
-            {Object.entries({
-              "Events / min": p.events.filter((e) => Date.now() - e.at < 60000)
-                .length,
-              Quarantined: inc?.proof.length ?? 0,
-              "Healed total": p.audits.reduce((n, a) => n + a.proof.length, 0),
-              "Avg recovery": p.audits.length
-                ? Math.round(
-                    p.audits.reduce((n, a) => n + a.approved - a.opened, 0) /
-                      p.audits.length /
-                      1000,
-                  ) + "s"
-                : "—",
-            }).map(([k, v]) => (
-              <div key={k}>
-                <small>{k}</small>
-                <strong>{v}</strong>
+
+          {/* Metrics Row */}
+          <div className="metrics" role="region" aria-label="Pipeline metrics">
+            {metricItems.map((m) => (
+              <div key={m.label}>
+                <small className="block font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                  {m.label}
+                </small>
+                <strong className={`mt-1 ${m.tone}`}>{m.value}</strong>
               </div>
             ))}
           </div>
-          <section className="topology">
-            <h2>
-              <Activity size={17} /> Live topology
-            </h2>
+
+          {/* Live Topology */}
+          <section className="topology" aria-labelledby="topology-heading">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 id="topology-heading" className="m-0 text-base">
+                <Activity size={16} className="text-[var(--vermilion)]" />
+                Live topology
+              </h2>
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--ink-muted)]">
+                <span className="status-pill verified">Verified</span>
+                <span className="status-pill ready">
+                  Ready ({readyCount})
+                </span>
+                <span className="status-pill delivered">
+                  Delivered ({deliveredCount})
+                </span>
+                <span className="status-pill quarantined">
+                  Quarantined ({quarantinedCount})
+                </span>
+              </div>
+            </div>
+
             <svg
-              viewBox="0 0 800 102"
+              viewBox="0 0 800 112"
+              className="w-full"
+              style={{ maxHeight: 128 }}
               role="img"
               aria-label="Input through validation gate to destination, with quarantine branch"
             >
-              <g fill="none" stroke="var(--accent-signal)">
-                <path d="M70 36H730" />
-                <path
-                  d="M320 36l55 44h110l55-44"
-                  stroke={
-                    inc ? "var(--accent-drift)" : "var(--border-hairline)"
-                  }
-                />
-              </g>
-              {[70, 320, 730].map((x) => (
-                <circle
-                  key={x}
-                  cx={x}
-                  cy="36"
-                  r="5"
-                  fill="var(--accent-signal)"
-                />
-              ))}
+              {/* Main conveyor path */}
+              <line
+                x1="76"
+                y1="38"
+                x2="724"
+                y2="38"
+                stroke="var(--rule-strong)"
+                strokeWidth="2"
+              />
+              {/* Quarantine branch tray */}
+              <path
+                d="M320 38 L368 82 H492 L540 38"
+                fill="none"
+                stroke={inc ? "var(--acrylic-edge)" : "var(--rule)"}
+                strokeWidth={inc ? "2.25" : "1.5"}
+                strokeDasharray={inc ? undefined : "5 4"}
+              />
+              {/* Acrylic DLQ tray backing */}
+              <rect
+                x="368"
+                y="66"
+                width="124"
+                height="32"
+                rx="6"
+                fill={inc ? "var(--acrylic)" : "var(--bg-paper-alt)"}
+                stroke={inc ? "var(--acrylic-edge)" : "var(--rule)"}
+                strokeWidth="1.25"
+              />
+              {/* Source node */}
+              <circle
+                cx="76"
+                cy="38"
+                r="7"
+                fill="var(--bg-card)"
+                stroke="var(--ink)"
+                strokeWidth="2"
+              />
+              {/* DriftGuard Gate diamond */}
+              <polygon
+                points="320,27 331,38 320,49 309,38"
+                fill={inc ? "var(--amber-soft)" : "var(--verified-soft)"}
+                stroke={inc ? "var(--amber-drift)" : "var(--verified)"}
+                strokeWidth="2"
+              />
+              {/* Destination node */}
+              <rect
+                x="717"
+                y="31"
+                width="14"
+                height="14"
+                rx="2"
+                fill={
+                  deliveredCount > 0 ? "var(--ink)" : "var(--bg-card)"
+                }
+                stroke="var(--ink)"
+                strokeWidth="2"
+              />
+
+              {/* Live event packet indicator */}
               {event && Date.now() - event.at < 5000 && (
                 <circle
                   className="moving"
-                  r="3"
-                  fill={inc ? "var(--accent-drift)" : "var(--accent-signal)"}
+                  r="4"
+                  fill={
+                    inc
+                      ? "var(--acrylic-edge)"
+                      : event.status === "delivered"
+                        ? "var(--ink)"
+                        : "var(--vermilion)"
+                  }
                 >
                   <animateMotion
                     dur="3s"
                     repeatCount="indefinite"
                     path={
                       inc
-                        ? "M70 36H320l55 44h110"
+                        ? "M76 38H320l48 44h124"
                         : event?.repaired
-                          ? "M375 80h110l55-44h190"
-                          : "M70 36H730"
+                          ? "M368 82h124l48-44h184"
+                          : "M76 38H724"
                     }
                   />
                 </circle>
               )}
-              <g fill="var(--text-secondary)" textAnchor="middle" fontSize="14">
-                <text x="70" y="22">
+
+              {/* Crisp labels */}
+              <g
+                fill="var(--ink-secondary)"
+                textAnchor="middle"
+                fontSize="12"
+                fontFamily="var(--font-mono)"
+              >
+                <text x="76" y="20">
                   {p.source}
                 </text>
-                <text x="320" y="22">
+                <text x="320" y="18" fill="var(--ink)" fontWeight="600">
                   DriftGuard gate
                 </text>
-                <text x="430" y="71">
-                  DLQ vault
+                <text
+                  x="430"
+                  y="86"
+                  fill={inc ? "var(--acrylic-edge)" : "var(--ink-muted)"}
+                  fontWeight={inc ? "600" : "500"}
+                >
+                  DLQ tray{inc ? ` (${inc.proof.length})` : ""}
                 </text>
-                <text x="730" y="22">
+                <text x="724" y="20">
                   {p.target}
                 </text>
               </g>
             </svg>
           </section>
+
+          {/* 3-Pane Sorting Workbench */}
           <div className="panes">
-            <section>
-              <h2>Event stream</h2>
+            {/* Pane 1: Event Stream */}
+            <section aria-labelledby="event-stream-heading">
+              <h2 id="event-stream-heading">Event stream</h2>
               <div className="stream">
-                {!p.events.length && <p>Waiting for your first webhook.</p>}
-                {p.events.map((e) => (
-                  <button
-                    key={e.id}
-                    className={event?.id === e.id ? "row active" : "row"}
-                    onClick={() => setSelected(e.id)}
-                  >
-                    <span
-                      className={e.status === "quarantined" ? "amber" : "green"}
+                {!p.events.length && (
+                  <div className="rounded-[var(--control)] border border-dashed border-[var(--rule-strong)] bg-[var(--bg-paper)] p-4">
+                    <p className="m-0 text-sm text-[var(--ink-secondary)]">
+                      Waiting for your first webhook.
+                    </p>
+                    <p className="mt-1 mb-0 font-mono text-[11px] text-[var(--ink-muted)]">
+                      Open Connection details to view your POST URL and bearer
+                      token.
+                    </p>
+                  </div>
+                )}
+                {p.events.map((e) => {
+                  const isSelected = event?.id === e.id;
+                  return (
+                    <button
+                      type="button"
+                      key={e.id}
+                      className={
+                        isSelected
+                          ? "row active border-l-2 border-l-[var(--vermilion)] bg-[var(--bg-paper-alt)]"
+                          : "row"
+                      }
+                      onClick={() => setSelected(e.id)}
                     >
-                      {e.repaired ? "repaired / " : ""}
-                      {e.status}
-                    </span>
-                    <small>
-                      {new Date(e.at).toLocaleTimeString()} · {e.id.slice(0, 6)}
-                    </small>
-                  </button>
-                ))}
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <StatusBadge
+                          status={e.status}
+                          repaired={e.repaired}
+                        />
+                        <small className="font-mono text-[11px] text-[var(--ink-muted)]">
+                          {e.id.slice(0, 6)}
+                        </small>
+                      </div>
+                      <small className="mt-1 font-mono text-[11px] text-[var(--ink-secondary)]">
+                        {new Date(e.at).toLocaleTimeString()}
+                      </small>
+                    </button>
+                  );
+                })}
               </div>
             </section>
-            <section>
-              <h2>Diagnosis studio</h2>
-              <div className="tabs">
+
+            {/* Pane 2: Diagnosis Studio */}
+            <section aria-labelledby="diagnosis-studio-heading">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 id="diagnosis-studio-heading" className="m-0">
+                  Diagnosis studio
+                </h2>
+                {verified && (
+                  <span className="status-pill verified">
+                    <ShieldCheck size={11} aria-hidden="true" />
+                    Verified
+                  </span>
+                )}
+              </div>
+
+              <div className="tabs" role="group" aria-label="Diagnosis views">
                 {["Schema diff", "Transform", "Replay"].map((t) => (
                   <button
+                    type="button"
                     key={t}
                     aria-pressed={tab === t}
                     onClick={() => setTab(t)}
@@ -327,9 +645,17 @@ export function Workbench() {
                   </button>
                 ))}
               </div>
+
               {tab === "Transform" ? (
                 <>
-                  <label htmlFor="patch">Declarative patch</label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="patch" className="text-xs font-mono">
+                      Declarative patch
+                    </label>
+                    {draft !== null && (
+                      <span className="status-pill drift">Unsaved edits</span>
+                    )}
+                  </div>
                   <textarea
                     id="patch"
                     disabled={!inc}
@@ -339,44 +665,91 @@ export function Workbench() {
                       setDraft(e.target.value);
                     }}
                   />
-                  <button
-                    disabled={!inc || busy}
-                    onClick={() => action("verify")}
-                  >
-                    Verify edited patch
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!inc || busy}
+                      onClick={() => action("verify")}
+                    >
+                      <ShieldCheck size={14} />
+                      Verify edited patch
+                    </button>
+                    {draft !== null && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setDraft(null)}
+                      >
+                        Reset draft
+                      </button>
+                    )}
+                  </div>
                 </>
               ) : tab === "Replay" ? (
                 <>
-                  <small>After transform</small>
+                  <small className="block font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                    After transform
+                  </small>
                   <pre>{json(proof?.output ?? event?.output)}</pre>
-                  {inc?.proof.map((r) => (
-                    <div key={r.id} className="proof">
-                      {r.errors.length ? "×" : "✓"} {r.id.slice(0, 8)} ·{" "}
-                      {r.errors.length ? "FAIL" : "PASS"} · {r.ms} ms
-                    </div>
-                  ))}
+                  <div className="mt-3 space-y-1.5">
+                    {inc?.proof.map((r) => {
+                      const ok = !r.errors.length;
+                      return (
+                        <div
+                          key={r.id}
+                          className={`proof flex items-center justify-between rounded-[var(--control)] border px-2.5 py-1.5 ${
+                            ok
+                              ? "border-[var(--verified)] bg-[var(--verified-soft)] text-[var(--verified)]"
+                              : "border-[var(--amber-drift)] bg-[var(--amber-soft)] text-[var(--amber-drift)]"
+                          }`}
+                        >
+                          <span>
+                            {ok ? "✓" : "×"} {r.id.slice(0, 8)} ·{" "}
+                            {ok ? "PASS" : "FAIL"}
+                          </span>
+                          <span>{r.ms} ms</span>
+                        </div>
+                      );
+                    })}
+                    {!inc && (
+                      <p className="text-xs text-[var(--ink-muted)]">
+                        No active replay proofs. Quarantined events will be
+                        verified here automatically.
+                      </p>
+                    )}
+                  </div>
                 </>
               ) : (
                 <>
                   <div className="diff">
                     <div>
-                      <small>Received payload</small>
+                      <small className="block font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                        Received payload
+                      </small>
                       <pre>{json(event?.input)}</pre>
                     </div>
                     {proof && (
                       <div>
-                        <small>Verified candidate</small>
+                        <small className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--verified)]">
+                          Verified candidate
+                        </small>
                         <pre className="candidate">{json(proof.output)}</pre>
                       </div>
                     )}
                   </div>
+
                   {event?.errors.map((err) => (
-                    <p className="amber" key={err}>
+                    <p
+                      className="my-2 rounded-[var(--control)] border border-[var(--amber-drift)] bg-[var(--amber-soft)] px-2.5 py-1.5 font-mono text-xs text-[var(--amber-drift)]"
+                      key={err}
+                    >
                       {err}
                     </p>
                   ))}
-                  <small>Canonical contract</small>
+
+                  <small className="mt-3 block font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--ink-muted)]">
+                    Canonical contract
+                  </small>
                   <pre>
                     {Object.entries(p.schema)
                       .map(([key, f]) => key + "   " + f.type)
@@ -385,22 +758,39 @@ export function Workbench() {
                 </>
               )}
             </section>
-            <section>
-              <h2>Agent trace</h2>
+
+            {/* Pane 3: Agent Trace & Approval Gate */}
+            <section aria-labelledby="agent-trace-heading">
+              <h2 id="agent-trace-heading">Agent trace</h2>
               {inc ? (
-                inc.trace.map((s) => (
-                  <p className="trace" key={s.label}>
-                    <Check size={14} />
-                    {s.label}
-                    <small>{new Date(s.at).toLocaleTimeString()}</small>
-                  </p>
-                ))
+                <div className="space-y-2">
+                  {inc.trace.map((s) => (
+                    <p
+                      className="trace m-0 rounded-[var(--control)] border border-[var(--rule)] bg-[var(--bg-paper)] px-2.5 py-2 text-xs text-[var(--ink)]"
+                      key={s.label}
+                    >
+                      <Check
+                        size={13}
+                        className="shrink-0 text-[var(--verified)]"
+                        aria-hidden="true"
+                      />
+                      <span>{s.label}</span>
+                      <small className="ml-auto font-mono text-[10px] text-[var(--ink-muted)]">
+                        {new Date(s.at).toLocaleTimeString()}
+                      </small>
+                    </p>
+                  ))}
+                </div>
               ) : (
-                <p>Monitoring the canonical contract.</p>
+                <p className="text-sm text-[var(--ink-secondary)]">
+                  Monitoring the canonical contract.
+                </p>
               )}
+
               <hr />
-              <h2>Approval gate</h2>
-              <p>
+
+              <h2 id="approval-gate-heading">Approval gate</h2>
+              <p className="text-sm text-[var(--ink-secondary)]">
                 {inc
                   ? passes +
                     " / " +
@@ -408,38 +798,101 @@ export function Workbench() {
                     " queued events pass replay."
                   : "Queue clear. Waiting for drift."}
               </p>
-              <button
-                className="primary"
-                disabled={!verified || busy}
-                onClick={() => action("approve")}
-              >
-                {busy ? "Processing…" : "Approve & drain"}{" "}
-                {inc && "(" + inc.proof.length + ")"}
-              </button>
-              <button onClick={() => setAudit(!audit)}>
-                Audit log ({p.audits.length})
-              </button>
+
+              {/* State legend for grayscale-clear Verified vs Ready vs Delivered */}
+              <div className="my-3 rounded-[var(--control)] border border-[var(--rule)] bg-[var(--bg-paper)] p-3 text-xs text-[var(--ink-secondary)]">
+                <div className="flex items-center justify-between py-0.5">
+                  <span className="font-mono font-semibold text-[var(--verified)]">
+                    Verified
+                  </span>
+                  <span>
+                    {inc
+                      ? `${passes}/${inc.proof.length} dry-run`
+                      : "Contract OK"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-0.5">
+                  <span className="font-mono font-semibold text-[var(--vermilion)]">
+                    Ready
+                  </span>
+                  <span>{readyCount} awaiting receiver</span>
+                </div>
+                <div className="flex items-center justify-between py-0.5">
+                  <span className="font-mono font-semibold text-[var(--ink)]">
+                    Delivered
+                  </span>
+                  <span>{deliveredCount} acknowledged</span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className={verified ? "btn-verified" : "primary"}
+                  disabled={!verified || busy}
+                  onClick={() => action("approve")}
+                >
+                  <ShieldCheck size={14} />
+                  {busy ? "Processing…" : "Approve & drain"}{" "}
+                  {inc && "(" + inc.proof.length + ")"}
+                </button>
+                <button type="button" onClick={() => setAudit(!audit)}>
+                  <Download size={13} />
+                  Audit log ({p.audits.length})
+                </button>
+              </div>
+
+              {verified && (
+                <p className="mt-2 mb-0 font-mono text-[11px] text-[var(--verified)]">
+                  Press{" "}
+                  <kbd className="rounded border border-[var(--verified)] bg-[var(--verified-soft)] px-1 py-0.5">
+                    A
+                  </kbd>{" "}
+                  to approve verified repair.
+                </p>
+              )}
+
               {audit && (
-                <div>
-                  {p.audits.length === 0 && <p>No approvals yet.</p>}
+                <div className="mt-3 space-y-1.5 border-t border-[var(--rule)] pt-3">
+                  {p.audits.length === 0 && (
+                    <p className="m-0 text-xs text-[var(--ink-muted)]">
+                      No approvals yet.
+                    </p>
+                  )}
                   {p.audits.map((a) => (
                     <a
-                      className="report"
+                      className="report flex items-center justify-between rounded-[var(--control)] border border-[var(--rule)] bg-[var(--bg-paper)] px-2.5 py-2 text-xs text-[var(--ink)] hover:border-[var(--ink)]"
                       key={a.incident}
                       href={"/api/incidents/" + a.incident + "/audit"}
                     >
-                      <Download size={14} />
-                      {new Date(a.approved).toLocaleTimeString()} ·{" "}
-                      {a.proof.length} events
+                      <span className="inline-flex items-center gap-1.5">
+                        <Download
+                          size={13}
+                          className="text-[var(--verified)]"
+                        />
+                        {new Date(a.approved).toLocaleTimeString()}
+                      </span>
+                      <span className="font-mono text-[11px] text-[var(--ink-secondary)]">
+                        {a.proof.length} events
+                      </span>
                     </a>
                   ))}
                 </div>
               )}
             </section>
           </div>
-          <p role="status">{message}</p>
+
+          {message && (
+            <p
+              role="status"
+              className="mt-4 rounded-[var(--control)] border border-[var(--rule-strong)] bg-[var(--bg-card)] px-3.5 py-2.5 font-mono text-xs text-[var(--ink)] shadow-[var(--shadow-soft)]"
+            >
+              {message}
+            </p>
+          )}
         </>
       )}
+
       <Command.Dialog
         open={access === "open" && !!p && palette}
         onOpenChange={setPalette}
@@ -448,7 +901,9 @@ export function Workbench() {
       >
         <Command.Input placeholder="Search commands…" autoFocus />
         <Command.List>
-          <Command.Empty>No commands found</Command.Empty>
+          <Command.Empty className="px-3 py-4 text-center font-mono text-xs text-[var(--ink-muted)]">
+            No commands found
+          </Command.Empty>
           <Command.Item disabled={!verified} onSelect={() => action("approve")}>
             Approve verified repair
           </Command.Item>
@@ -459,6 +914,22 @@ export function Workbench() {
             }}
           >
             Open audit log
+          </Command.Item>
+          <Command.Item
+            onSelect={() => {
+              setPalette(false);
+              setConnected((v) => !v);
+            }}
+          >
+            {connected ? "Hide connection details" : "Show connection details"}
+          </Command.Item>
+          <Command.Item
+            onSelect={() => {
+              setPalette(false);
+              setCreating(true);
+            }}
+          >
+            New pipeline
           </Command.Item>
         </Command.List>
       </Command.Dialog>

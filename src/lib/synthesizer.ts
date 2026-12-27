@@ -11,6 +11,14 @@ function paths(input: Payload, prefix: string[] = []): string[][] {
         : [[...prefix, key]],
     );
 }
+function keyTokens(raw: string): string[] {
+  return raw
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .toLowerCase()
+    .split(/[_\-.\s]+/)
+    .filter(Boolean);
+}
 export function synthesize(inputs: Payload[], schema: Schema): Op[] {
   const ops = new Map<string, Op>();
   for (const input of inputs)
@@ -18,7 +26,7 @@ export function synthesize(inputs: Payload[], schema: Schema): Op[] {
       if (!validate(input, { [to]: field }).length) continue;
       const target = targetPath(to);
       const name = target.at(-1)!;
-      const tokens = name.toLowerCase().split("_");
+      const tokens = keyTokens(name);
       const candidates = paths(input)
         .filter(
           (path) =>
@@ -35,11 +43,8 @@ export function synthesize(inputs: Payload[], schema: Schema): Op[] {
               ? 200
               : from.at(-1) === name
                 ? 100
-                : from
-                    .at(-1)!
-                    .toLowerCase()
-                    .split("_")
-                    .filter((t) => tokens.includes(t)).length,
+                : keyTokens(from.at(-1)!).filter((t) => tokens.includes(t))
+                    .length,
         }))
         .filter((item) => item.score > 0)
         .sort((a, b) => b.score - a.score);
